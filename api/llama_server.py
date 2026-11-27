@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-from helpers import access_control, llama_download, llama_server, local_server
+from helpers import access_control, llama_autotune, llama_download, llama_server, local_server
 from helpers.api import ApiHandler, Request
 
 
@@ -39,6 +39,16 @@ class LlamaServer(ApiHandler):
                     "mmproj_need_mib": int(os.path.getsize(mmproj) / (1024 * 1024)) + llama_server.MMPROJ_EXTRA_MIB
                     if mmproj and os.path.isfile(mmproj) else None,
                 }}
+            elif action == "autotune":
+                # Heavy (restarts the server repeatedly on the GPU) and local-only.
+                if not access_control.is_local_request(getattr(request, "remote_addr", None), request.headers):
+                    return self._reply(False, "Auto-tune runs on this PC only, not remotely.")
+                started = await asyncio.to_thread(llama_autotune.start_job, sup, local_server.server_config())
+                if not started.get("ok"):
+                    return self._reply(False, started.get("reason", "Could not start auto-tune."))
+                return {**self._reply(True), "autotune": llama_autotune.job_status()}
+            elif action == "autotune_status":
+                return {**self._reply(True), "autotune": llama_autotune.job_status()}
             elif action in ("download_plan", "download"):
                 # Installing a program is local-only: a remote session cannot
                 # make this PC download and install a binary.

@@ -2,6 +2,11 @@
 
 All notable changes to Agent Zero for Windows. Versions are git tags (`vX.Y`, or `vX.Y.Z` for patch releases).
 
+## Unreleased
+
+### New
+- **Auto-tune the local model's context size to your GPU.** An *Auto-tune* button beside Context size (Settings > Models > Local model server) finds the largest context that actually fits on your GPU by briefly starting the server at several sizes and reading real GPU-memory spill - so it is right even for models whose KV cache a VRAM formula gets wrong (Qwen3.5, DeepSeek and other compressed-attention models). NVIDIA GPU + a local model; it restarts the server a few times (about 2-4 minutes) and leaves it stopped, then fills in the measured size for you to save. On a 24 GB card it found a 27B model fits ~98k context where it was being run at 65k.
+
 ## v1.7
 
 Agent Zero can now drive your VirtualBox VMs, build itself a disposable sandbox to work in, and run full-speed inside one that's sealed off from your PC.

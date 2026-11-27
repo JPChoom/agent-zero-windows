@@ -4,6 +4,7 @@
 <div class="model-section local-server"
      x-data="{
        info: null, busy: false, error: '', note: '', plan: null, modelInfo: null, timer: null, alsoUtility: true,
+       tuning: false, tuneTrials: [], tuneTimer: null,
        get ls() { return config.local_server; },
        presets: [
          { id: 'coding', label: 'Coding (fast)', hint: 'Flash attention, 8-bit memory cache, prompt reuse; plus MTP self-drafting when the model has an MTP layer (about 2.5x faster answers on a 27B Qwen).' },
@@ -26,6 +27,33 @@
        poll() {
          clearTimeout(this.timer);
          if (this.info?.status?.state === 'starting') this.timer = setTimeout(() => this.call('status'), 3000);
+       },
+       async tune() {
+         if (this.tuning || !this.ls.model_path) return;
+         if (!confirm('Auto-tune restarts the model server several times (about 2-4 minutes) to measure the largest context that fits on the GPU. The server is left stopped; Save to apply. Continue?')) return;
+         this.tuning = true; this.tuneTrials = []; this.error = '';
+         try {
+           const api = await import('/js/api.js');
+           const r = await api.callJsonApi('llama_server', { action: 'autotune' });
+           if (!r.ok) { this.error = r.error || 'Could not start auto-tune'; this.tuning = false; return; }
+           this.pollTune();
+         } catch (e) { this.error = e?.message || 'Failed'; this.tuning = false; }
+       },
+       async pollTune() {
+         clearTimeout(this.tuneTimer);
+         try {
+           const api = await import('/js/api.js');
+           const r = await api.callJsonApi('llama_server', { action: 'autotune_status' });
+           this.tuneTrials = r.autotune?.trials || [];
+           if (r.autotune?.done) {
+             this.tuning = false;
+             const res = r.autotune.result || {};
+             if (res.ok) { this.ls.context_size = res.context_size;
+               this.note = 'Measured best context: ' + res.context_size + ' (spill ' + res.spill_mib + ' MiB, ' + res.trials + ' trials). Save to apply.'; }
+             else this.error = res.reason || 'Auto-tune failed';
+             this.call('status');
+           } else { this.tuneTimer = setTimeout(() => this.pollTune(), 2500); }
+         } catch (e) { this.tuning = false; this.error = e?.message || 'Failed'; }
        },
        state() { return this.info?.status?.state || ''; },
        stateLabel() {
@@ -193,7 +221,22 @@
       <div class="field-title">Context size</div>
       <div class="field-description" x-text="chatOnServer() ? 'Follows the Main model\'s context length above (' + (config.chat_model.ctx_length || '?') + ' tokens).' : 'Tokens. Larger uses more memory.'"></div>
     </div>
-    <div class="field-control"><input type="number" min="512" step="512" x-model.number="ls.context_size" :disabled="chatOnServer()" /></div>
+    <div class="field-control">
+      <input type="number" min="512" step="512" x-model.number="ls.context_size" :disabled="chatOnServer()" />
+      <button type="button" class="btn btn-ghost ls-autotune" @click="tune()" :disabled="tuning || busy || chatOnServer() || !ls.model_path || (info && info.gpu_free_mib == null)"
+              x-text="tuning ? 'Tuning...' : 'Auto-tune'" title="Measure the largest context that fits on this GPU by restarting the server at several sizes (NVIDIA only)."></button>
+    </div>
+  </div>
+  <div class="field" x-show="tuning || tuneTrials.length" x-cloak>
+    <div class="field-description">
+      <span x-show="tuning">Measuring the largest context that fits (restarts the server each trial, about 2-4 min)...</span>
+      <div class="ls-tune-trials">
+        <template x-for="t in tuneTrials" :key="t.context">
+          <span class="ls-tune-trial" :class="t.fits ? 'fits' : 'spills'"
+                x-text="t.context.toLocaleString() + (t.fits ? ' ✓' : ' spill ' + t.spill_mib)"></span>
+        </template>
+      </div>
+    </div>
   </div>
 
   <div class="field" x-show="ls.preset !== 'custom'">
@@ -264,6 +307,12 @@
     .local-server .ls-error { color: var(--color-error, #c33); }
     .local-server .ls-check { display: flex; gap: 6px; align-items: flex-start; font-size: 0.9em; opacity: 0.9; }
     .local-server .ls-note { color: var(--color-primary, #4a90e2); margin-top: 4px; }
+    .local-server .ls-autotune { margin-left: 8px; white-space: nowrap; }
+    .local-server .field-control:has(.ls-autotune) { display: flex; gap: 8px; align-items: center; }
+    .local-server .ls-tune-trials { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .local-server .ls-tune-trial { font-size: 0.82em; padding: 1px 6px; border-radius: 4px; opacity: 0.9; }
+    .local-server .ls-tune-trial.fits { background: rgba(60, 160, 90, 0.18); }
+    .local-server .ls-tune-trial.spills { background: rgba(190, 90, 70, 0.16); }
     .local-server .ls-advanced { margin-top: 8px; }
     .local-server .ls-advanced summary { cursor: pointer; opacity: 0.85; padding: 4px 0; }
   </style>
