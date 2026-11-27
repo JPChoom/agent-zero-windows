@@ -12,6 +12,11 @@ memory_recall_solutions_max_search: 8
 memory_recall_memories_max_result: 3
 memory_recall_solutions_max_result: 2
 memory_recall_similarity_threshold: 0.75
+# Blend the semantic (vector) search with BM25 keyword matching, fused by
+# reciprocal rank fusion. Keyword matching surfaces exact tokens cosine search
+# is weak at - function names, filenames, error strings, config keys. Off =
+# vector-only (the former behaviour).
+memory_recall_hybrid: true
 memory_recall_query_prep: false
 memory_recall_post_filter: false
 memory_memorize_enabled: true

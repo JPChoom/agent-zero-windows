@@ -362,6 +362,68 @@ class Memory:
             filter=comparator,
         )
 
+    async def search_hybrid(self, query: str, limit: int, threshold: float, filter: str = ""):
+        """Vector search blended with BM25 keyword retrieval by reciprocal rank
+        fusion. Keyword matching surfaces the exact tokens cosine search is weak
+        at - function names, filenames, error strings, config keys - while the
+        vector side still honours `threshold`. Falls back to vector-only if the
+        keyword index is unavailable. Returns Documents, like
+        search_similarity_threshold."""
+        from plugins._memory.helpers import hybrid
+
+        pool = max(limit * 4, 20)
+        scored = await self.search_similarity_threshold_with_scores(query, limit=pool, threshold=threshold, filter=filter)
+        by_id = {d.metadata.get("id"): d for d, _ in scored if d.metadata.get("id")}
+        vector_ids = [d.metadata.get("id") for d, _ in scored if d.metadata.get("id")]
+        try:
+            keyword_ids = self._bm25_ids(query, limit=pool, filter=filter)
+        except Exception:
+            keyword_ids = []
+        if not keyword_ids:
+            return [by_id[i] for i in vector_ids][:limit]
+        fused = hybrid.fuse(vector_ids, keyword_ids)[:limit]
+        missing = [i for i in fused if i not in by_id]
+        if missing:
+            for doc in self.db.get_by_ids(missing):
+                by_id[doc.metadata.get("id")] = doc
+        return [by_id[i] for i in fused if i in by_id]
+
+    def _bm25_ids(self, query: str, limit: int, filter: str = "") -> list[str]:
+        from plugins._memory.helpers import hybrid
+
+        docs = self.db.get_all_docs()
+        if not docs:
+            return []
+        index = self._ensure_bm25(docs)
+        comparator = Memory._get_comparator(filter) if filter else None
+        out: list[str] = []
+        for pos in index["bm25"].top(hybrid.tokenize(query), limit=limit * 3):
+            doc_id = index["ids"][pos]
+            doc = docs.get(doc_id)
+            if doc is None or (comparator and not comparator(doc.metadata)):
+                continue
+            out.append(doc_id)
+            if len(out) >= limit:
+                break
+        return out
+
+    def _ensure_bm25(self, docs: dict) -> dict:
+        """A BM25 index over the whole store, cached on the db and rebuilt when
+        the document count changes (insert/delete)."""
+        from plugins._memory.helpers import hybrid
+
+        cache = getattr(self.db, "_bm25_cache", None)
+        if cache and cache.get("count") == len(docs):
+            return cache
+        ids = list(docs.keys())
+        corpus = [hybrid.tokenize(getattr(docs[i], "page_content", "") or "") for i in ids]
+        index = {"count": len(docs), "ids": ids, "bm25": hybrid.BM25(corpus)}
+        try:
+            self.db._bm25_cache = index
+        except Exception:
+            pass
+        return index
+
     async def delete_documents_by_query(
         self,
         query: str,

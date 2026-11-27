@@ -161,8 +161,11 @@ class RecallMemories(Extension):
         # get memory database
         db = await Memory.get(self.agent)
 
+        # Hybrid (vector + BM25 keyword, fused) when enabled, else vector-only.
+        search = db.search_hybrid if set.get("memory_recall_hybrid", True) else db.search_similarity_threshold
+
         # search for general memories and fragments
-        memories = await db.search_similarity_threshold(
+        memories = await search(
             query=query,
             limit=set["memory_recall_memories_max_search"],
             threshold=set["memory_recall_similarity_threshold"],
@@ -170,7 +173,7 @@ class RecallMemories(Extension):
         )
 
         # search for solutions
-        solutions = await db.search_similarity_threshold(
+        solutions = await search(
             query=query,
             limit=set["memory_recall_solutions_max_search"],
             threshold=set["memory_recall_similarity_threshold"],
