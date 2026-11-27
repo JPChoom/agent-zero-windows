@@ -63,13 +63,17 @@ def _no_host_conditional_tools(monkeypatch):
     # must not depend on what the PC running the tests has installed; those
     # sections get their own cap below.
     from plugins._vm.helpers import vbox
+    from plugins._sandbox.helpers import sandbox
 
     monkeypatch.setattr(vbox, "installed", lambda: False)
+    monkeypatch.setattr(sandbox, "available", lambda: False)
 
 
 def test_host_conditional_tool_prompts_stay_small():
-    text = (PROJECT_ROOT / "plugins" / "_vm" / "prompts" / "vm.tool.md").read_text(encoding="utf-8")
-    assert tokens.approximate_tokens(text) <= 450
+    vm = (PROJECT_ROOT / "plugins" / "_vm" / "prompts" / "vm.tool.md").read_text(encoding="utf-8")
+    sbx = (PROJECT_ROOT / "plugins" / "_sandbox" / "prompts" / "sandbox.tool.md").read_text(encoding="utf-8")
+    assert tokens.approximate_tokens(vm) <= 450
+    assert tokens.approximate_tokens(sbx) <= 300
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,10 @@
+name: _sandbox
+title: Windows Sandbox
+description: A disposable Windows Sandbox the agent can drive - run commands and move files inside a throwaway VM that resets when it closes.
+version: 1.0.0
+always_enabled: false
+os_support:
+  - windows
+settings_sections: []
+per_project_config: false
+per_agent_config: false
