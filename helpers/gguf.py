@@ -1,5 +1,5 @@
-"""Minimal GGUF metadata reader - just the header fields needed to size a
-model's KV cache, with no llama.cpp or third-party dependency.
+"""Minimal GGUF header reader - the fields needed to size a model's KV cache,
+and each tensor's size, with no llama.cpp or third-party dependency.
 
 GGUF starts with a header of key/value metadata before the tensor data. This
 reads that header straight from the file (never the tensor bytes), keeping the
@@ -12,6 +12,7 @@ Spec: https://github.com/ggml-org/ggml/blob/master/docs/gguf.md
 
 from __future__ import annotations
 
+import os
 import struct
 
 _MAGIC = b"GGUF"
@@ -63,29 +64,64 @@ class _Reader:
         raise ValueError(f"unknown GGUF value type {vtype}")
 
 
+def _read_header(reader: _Reader) -> tuple[int, dict] | None:
+    """(tensor_count, scalar/string metadata), or None if this is no GGUF."""
+    if reader.take(4) != _MAGIC:
+        return None
+    if reader.u32() not in (2, 3):
+        return None
+    tensors = reader.u64()
+    kv_count = reader.u64()
+    if kv_count > 1_000_000:  # guard against a bogus/huge count
+        return None
+    meta: dict = {}
+    for _ in range(kv_count):
+        key = reader.gstr()
+        val = reader.value(reader.u32())
+        if isinstance(val, (int, str)):
+            meta[key] = val
+    return tensors, meta
+
+
 def read_metadata(path: str) -> dict:
     """Scalar/string metadata from a GGUF file's header, or {} if unreadable."""
     try:
         with open(path, "rb") as fh:
-            reader = _Reader(fh)
-            if reader.take(4) != _MAGIC:
-                return {}
-            version = reader.u32()
-            if version not in (2, 3):
-                return {}
-            reader.u64()  # tensor_count (unused)
-            kv_count = reader.u64()
-            if kv_count > 1_000_000:  # guard against a bogus/huge count
-                return {}
-            meta: dict = {}
-            for _ in range(kv_count):
-                key = reader.gstr()
-                val = reader.value(reader.u32())
-                if isinstance(val, (int, str)):
-                    meta[key] = val
-            return meta
+            header = _read_header(_Reader(fh))
+            return header[1] if header else {}
     except (EOFError, ValueError, OSError, struct.error):
         return {}
+
+
+def tensor_sizes(path: str) -> list[tuple[str, int]] | None:
+    """(name, bytes in the file) for every tensor, or None if unreadable.
+
+    A size is the distance to the next tensor's data, so it includes alignment
+    padding and needs no table of quantization types.
+    """
+    try:
+        with open(path, "rb") as fh:
+            reader = _Reader(fh)
+            header = _read_header(reader)
+            if not header or header[0] > 1_000_000:
+                return None
+            count, meta = header
+            infos = []
+            for _ in range(count):
+                name = reader.gstr()
+                for _ in range(reader.u32()):
+                    reader.u64()  # dimension
+                reader.u32()  # type
+                infos.append((reader.u64(), name))
+            align = meta.get("general.alignment") or 32
+            start = (fh.tell() + align - 1) // align * align
+        data = os.path.getsize(path) - start
+        infos.sort()
+        ends = [offset for offset, _ in infos[1:]] + [data]
+        sizes = [(name, end - offset) for (offset, name), end in zip(infos, ends)]
+        return None if any(size < 0 for _, size in sizes) else sizes
+    except (EOFError, ValueError, OSError, struct.error):
+        return None
 
 
 def model_shape(path: str) -> dict | None:

@@ -52,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -63,7 +64,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from helpers import files
+from helpers import files, gguf
 
 CREATE_NO_WINDOW = 0x08000000
 HOST = "127.0.0.1"
@@ -73,6 +74,9 @@ RESTART_WINDOW = 600.0
 MONITOR_INTERVAL = 2.0
 LOG_MAX_BYTES = 5 * 1024 * 1024
 VRAM_HEADROOM = 1.10
+# The context and buffers the margin stands for do not grow with the weights:
+# a flat 10% refused 22 GB models that ran fine on a 24 GB card.
+VRAM_HEADROOM_MAX_MIB = 1024
 # The image projector also needs working memory while it encodes an image.
 MMPROJ_EXTRA_MIB = 512
 # Shared (system RAM) GPU memory of the server above this means the model
@@ -281,6 +285,65 @@ def free_vram_mib() -> int | None:
         return None
 
 
+def split_parts(model: str) -> list[str]:
+    """Every file of a split GGUF (`-00001-of-0000N.gguf`), else the file."""
+    match = re.search(r"-00001-of-(\d{5})\.gguf$", model, re.IGNORECASE)
+    if not match:
+        return [model]
+    count = int(match.group(1))
+    parts = [f"{model[:match.start()]}-{i:05d}-of-{count:05d}.gguf" for i in range(1, count + 1)]
+    return [p for p in parts if os.path.isfile(p)] or [model]
+
+
+def _cpu_expert_layers(args: list[str], blocks: int) -> int:
+    """How many leading layers the arguments keep their experts in RAM for."""
+    if "--cpu-moe" in args or "-cmoe" in args:
+        return blocks
+    for flag in ("--n-cpu-moe", "-ncmoe"):
+        if flag in args[:-1]:
+            value = args[args.index(flag) + 1]
+            return int(value) if value.isdigit() else 0
+    for flag in ("--override-tensor", "-ot"):
+        if flag in args[:-1]:
+            value = args[args.index(flag) + 1]
+            if "exps" in value and value.upper().endswith("CPU"):
+                return blocks  # which layers is a pattern: assume all of them
+    return 0
+
+
+def gpu_weights_mib(config: ServerConfig) -> float:
+    """MiB of the model llama-server puts on the GPU. Left in system RAM: the
+    per-layer embedding table (Gemma 3n, Qwen4), layers beyond `gpu_layers`,
+    and experts the arguments move to the CPU. A file whose header cannot be
+    read counts in full."""
+    tensors: list[tuple[str, int]] = []
+    unread = 0
+    for part in split_parts(config.model):
+        sizes = gguf.tensor_sizes(part)
+        if sizes:
+            tensors += sizes
+        else:
+            unread += os.path.getsize(part)
+    layers = [(re.match(r"blk\.(\d+)\.", name), name, size) for name, size in tensors]
+    blocks = max((int(m.group(1)) + 1 for m, _, _ in layers if m), default=0)
+    first_on_gpu = max(0, blocks - config.gpu_layers)
+    cpu_experts = _cpu_expert_layers(config.extra_args, blocks)
+    total = unread
+    for match, name, size in layers:
+        if name.startswith("per_layer_token_embd"):
+            continue
+        if match:
+            layer = int(match.group(1))
+            if layer < first_on_gpu or (layer < cpu_experts and "_exps." in name):
+                continue
+        total += size
+    return total / (1024 * 1024)
+
+
+def vram_need_mib(weights_mib: float) -> float:
+    return weights_mib + min(weights_mib * (VRAM_HEADROOM - 1), VRAM_HEADROOM_MAX_MIB)
+
+
 def mmproj_of(config: ServerConfig) -> str:
     """The image projector the server is started with ("" for none)."""
     args = list(config.extra_args)
@@ -414,7 +477,7 @@ class Supervisor:
     def _check_vram(self, config: ServerConfig) -> None:
         if config.vram_check and config.gpu_layers != 0:
             free = free_vram_mib()
-            need = os.path.getsize(config.model) / (1024 * 1024) * VRAM_HEADROOM
+            need = vram_need_mib(gpu_weights_mib(config))
             projector = mmproj_of(config)
             if projector and os.path.isfile(projector):
                 need += os.path.getsize(projector) / (1024 * 1024) + MMPROJ_EXTRA_MIB

@@ -16,7 +16,7 @@ Do not keep a model loaded in LM Studio at the same time: a large model needs th
 
 | Preset | llama-server options | Use it for |
 |---|---|---|
-| **Coding (fast)** | `-fa on -ctk q8_0 -ctv q8_0 --jinja --cache-reuse 256`, plus `--spec-type draft-mtp --spec-draft-n-max 6` when the model has an MTP layer | Everyday agent and coding work |
+| **Coding (fast)** | `-fa on -ctk q8_0 -ctv q8_0 --jinja --cache-reuse 256`, plus `--spec-type draft-mtp --spec-draft-n-max 6` (the *MTP draft length* setting) when the model has an MTP layer | Everyday agent and coding work |
 | **Balanced** | the same without MTP drafting | Comparing with Coding, or models where drafting does not help |
 | **Low memory** | 4-bit memory cache (`-ctk q4_0 -ctv q4_0`) | A longer context or a bigger model on a smaller GPU |
 | **Custom** | what you type | Your own tuning (for example another `--spec-draft-n-max`) |

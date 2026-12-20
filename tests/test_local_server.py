@@ -267,6 +267,20 @@ def test_presets(tmp_path):
         local_server.preset_args("custom", mtp, "--host 0.0.0.0")
 
 
+def test_the_mtp_draft_length_is_a_setting(tmp_path):
+    model = _gguf(tmp_path / "mtp.gguf", nextn=1)
+
+    def draft(**settings):
+        args = local_server.server_config({"local_server": {"model_path": model, **settings}}).extra_args
+        return args[args.index("--spec-draft-n-max") + 1]
+
+    assert draft() == "6"
+    assert draft(mtp_draft_tokens=3) == "3"
+    assert draft(mtp_draft_tokens=0) == "6"  # unset
+    assert draft(mtp_draft_tokens=99) == "16"
+    assert local_server.preset_args("balanced", model, "", 3) == local_server.FAST_FLAGS
+
+
 def test_thinking_is_capped_unless_custom_or_off(tmp_path):
     model = _gguf(tmp_path / "Qwen.gguf", nextn=1)
     cfg = {"local_server": {"model_path": model}}

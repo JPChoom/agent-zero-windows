@@ -133,6 +133,8 @@ local_server:
   binary_path: ""
   download_variant: ""
   vram_check: true
+  # Tokens drafted ahead by the coding preset on MTP models (1-16).
+  mtp_draft_tokens: 6
   startup_timeout_seconds: 300
 
 # Which model runs which job, for a Utility model on another PC.

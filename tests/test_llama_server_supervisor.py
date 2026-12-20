@@ -5,6 +5,7 @@ no GPU. Real processes, real HTTP, real process-identity checks."""
 from __future__ import annotations
 
 import socket
+import struct
 import sys
 import time
 from pathlib import Path
@@ -238,3 +239,50 @@ def test_the_server_ends_when_agent_zero_is_killed(tmp_path):
     while psutil.pid_exists(pid) and time.time() < deadline:
         time.sleep(0.1)
     assert not psutil.pid_exists(pid)
+
+
+# ------------------------------------------------------- what goes on the GPU
+
+def _tensor_gguf(path, tensors):
+    """A GGUF with these (name, MiB) tensors."""
+    head = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), 0))
+    offset = 0
+    for name, mib in tensors:
+        raw = name.encode()
+        head += struct.pack("<Q", len(raw)) + raw + struct.pack("<IQIQ", 1, 1, 0, offset)
+        offset += mib * 1024 * 1024
+    head += b"\0" * (-len(head) % 32)
+    path.write_bytes(bytes(head) + b"\0" * offset)
+    return str(path)
+
+
+LAYOUT = [("token_embd.weight", 1), ("blk.0.attn.weight", 1), ("blk.0.ffn_up_exps.weight", 4),
+          ("blk.1.attn.weight", 1), ("blk.1.ffn_up_exps.weight", 4), ("output.weight", 1)]
+
+
+@pytest.mark.parametrize("args,gpu_layers,expected", [
+    ([], 99, 12),
+    (["--n-cpu-moe", "1"], 99, 8),
+    (["--cpu-moe"], 99, 4),
+    (["-ot", "ffn_.*_exps=CPU"], 99, 4),
+    ([], 1, 7),  # only the last layer and what belongs to no layer
+])
+def test_gpu_weights_follow_the_placement(tmp_path, args, gpu_layers, expected):
+    model = _tensor_gguf(tmp_path / "moe.gguf", LAYOUT)
+    cfg = sup.ServerConfig(binary="x", model=model, extra_args=args, gpu_layers=gpu_layers)
+    assert sup.gpu_weights_mib(cfg) == pytest.approx(expected, abs=0.01)
+
+
+def test_the_embedding_table_stays_in_ram_and_split_files_add_up(tmp_path):
+    first = _tensor_gguf(tmp_path / "m-00001-of-00002.gguf", [("blk.0.attn.weight", 2), ("output.weight", 1)])
+    _tensor_gguf(tmp_path / "m-00002-of-00002.gguf", [("per_layer_token_embd.weight", 8), ("blk.1.attn.weight", 2)])
+    cfg = sup.ServerConfig(binary="x", model=first)
+    assert sup.gpu_weights_mib(cfg) == pytest.approx(5, abs=0.01)
+    (tmp_path / "raw-00001-of-00001.gguf").write_bytes(b"x" * 1024 * 1024)  # no header: counts in full
+    cfg = sup.ServerConfig(binary="x", model=str(tmp_path / "raw-00001-of-00001.gguf"))
+    assert sup.gpu_weights_mib(cfg) == pytest.approx(1)
+
+
+def test_the_margin_is_capped_for_large_models():
+    assert sup.vram_need_mib(2000) == pytest.approx(2200)
+    assert sup.vram_need_mib(21606) == pytest.approx(21606 + sup.VRAM_HEADROOM_MAX_MIB)

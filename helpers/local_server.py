@@ -45,6 +45,8 @@ PRESETS = ("coding", "balanced", "low_memory", "custom")
 FAST_FLAGS = ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja", "--cache-reuse", "256"]
 LOW_MEMORY_FLAGS = ["-fa", "on", "-ctk", "q4_0", "-ctv", "q4_0", "--jinja", "--cache-reuse", "256"]
 MTP_FLAGS = ["--spec-type", "draft-mtp", "--spec-draft-n-max", "6"]
+MTP_DRAFT_DEFAULT = int(MTP_FLAGS[-1])
+MTP_DRAFT_MAX = 16
 THINKING_BUDGET_MESSAGE = "\n\nI have thought about this enough. Now I reply with one JSON tool call.\n"
 DEFAULT_PORT = 8090
 
@@ -66,6 +68,7 @@ DEFAULTS: dict = {
     "vram_check": True,
     "startup_timeout_seconds": 300,
     "thinking_budget": 6144,
+    "mtp_draft_tokens": MTP_DRAFT_DEFAULT,
     "prompt_cache_mib": 0,
     "require_api_key": True,
 }
@@ -100,7 +103,15 @@ def _uses_this_server(slot: dict, port: int) -> bool:
     return f":{int(port)}" in base and ("127.0.0.1" in base or "localhost" in base)
 
 
-def preset_args(preset: str, model_path: str, extra_args: str = "") -> list[str]:
+def mtp_flags(draft_tokens=None) -> list[str]:
+    """MTP_FLAGS with the chosen draft length (0 or unset = the default)."""
+    value = _as_int(draft_tokens, 0)
+    if value <= 0:
+        value = MTP_DRAFT_DEFAULT
+    return MTP_FLAGS[:-1] + [str(min(value, MTP_DRAFT_MAX))]
+
+
+def preset_args(preset: str, model_path: str, extra_args: str = "", mtp_draft_tokens=None) -> list[str]:
     from helpers import llama_server
 
     if preset == "custom":
@@ -109,7 +120,7 @@ def preset_args(preset: str, model_path: str, extra_args: str = "") -> list[str]
         return list(LOW_MEMORY_FLAGS)
     args = list(FAST_FLAGS)
     if preset == "coding" and has_mtp(model_path):
-        args += MTP_FLAGS
+        args += mtp_flags(mtp_draft_tokens)
     return args
 
 
@@ -170,7 +181,7 @@ def server_config(cfg: dict | None = None):
         context = _as_int(chat.get("ctx_length"), context)
     model = str(s.get("model_path") or "").strip()
     preset = str(s.get("preset") or "coding")
-    extra = preset_args(preset, model, str(s.get("extra_args") or ""))
+    extra = preset_args(preset, model, str(s.get("extra_args") or ""), s.get("mtp_draft_tokens"))
     extra += thinking_args(preset, s.get("thinking_budget"))
     extra += cache_args(preset, s.get("prompt_cache_mib"))
     if s.get("vision"):

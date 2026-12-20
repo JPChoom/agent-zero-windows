@@ -186,6 +186,14 @@
     </div>
   </div>
 
+  <div class="field" x-show="ls.preset === 'coding' && !(modelInfo && modelInfo.path === ls.model_path && !modelInfo.has_mtp)">
+    <div class="field-label">
+      <div class="field-title">MTP draft length</div>
+      <div class="field-description">Tokens the model guesses ahead on each step (1-16). The best value depends on the model: 6 suits Qwen3.8-27B, while Qwen4-35B is faster at 3.</div>
+    </div>
+    <div class="field-control"><input type="number" min="1" max="16" :value="ls.mtp_draft_tokens ?? 6" @change="ls.mtp_draft_tokens = Math.min(16, Math.max(1, parseInt($event.target.value) || 6))" /></div>
+  </div>
+
   <div class="field">
     <div class="field-label">
       <div class="field-title">Vision</div>
@@ -267,7 +275,7 @@
       <div class="field-control"><label class="toggle"><input type="checkbox" :checked="ls.require_api_key !== false" @change="ls.require_api_key = $event.target.checked" /><span class="toggler"></span></label></div>
     </div>
     <div class="field">
-      <div class="field-label"><div class="field-title">Check GPU memory before starting</div><div class="field-description">NVIDIA only: refuse to start when free memory is clearly too small.</div></div>
+      <div class="field-label"><div class="field-title">Check GPU memory before starting</div><div class="field-description">NVIDIA only: refuse to start when free memory is clearly too small for the parts of the model that go on the GPU.</div></div>
       <div class="field-control"><label class="toggle"><input type="checkbox" x-model="ls.vram_check" /><span class="toggler"></span></label></div>
     </div>
     <div class="field">
