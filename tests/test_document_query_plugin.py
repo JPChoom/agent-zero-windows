@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from helpers.vector_db import get_comparator
 from plugins._document_query import hooks as document_query_hooks
 from plugins._document_query.helpers.fetch import FetchedDocument, fetch_public_resource
 import plugins._document_query.helpers.document_query as document_query_module
@@ -87,12 +88,8 @@ class _FakeVectorDB:
         return ids
 
     async def search_by_metadata(self, filter: str, limit: int = 0):
-        document_uri = filter.split("'", 2)[1]
-        docs = [
-            doc
-            for doc in self.docs
-            if doc.metadata.get("document_uri") == document_uri
-        ]
+        matches = get_comparator(filter)  # as the real database filters
+        docs = [doc for doc in self.docs if matches(doc.metadata)]
         return docs[:limit] if limit > 0 else docs
 
     async def delete_documents_by_ids(self, ids: list[str]):

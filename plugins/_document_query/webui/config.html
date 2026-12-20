@@ -10,7 +10,9 @@
             fetch_retries: 3,
             fetch_retry_backoff: 1.0,
             per_document_timeout: 60,
-            gather_timeout: 120,
+            gather_timeout: 300,
+            pdf_vision_read: 'auto',
+            pdf_vision_max_pages: 10,
             parser_concurrency: 1,
             context_intro_chunks: 2,
             chunk_size: 1000,
@@ -49,7 +51,9 @@
             this.ensureInt('fetch_retries', 3, 1);
             this.ensureNumber('fetch_retry_backoff', 1.0, 0);
             this.ensureNumber('per_document_timeout', 60, 1);
-            this.ensureNumber('gather_timeout', 120, 1);
+            this.ensureNumber('gather_timeout', 300, 1);
+            this.ensureInt('pdf_vision_max_pages', 10, 1);
+            config.pdf_vision_read = String(config.pdf_vision_read);
             this.ensureInt('liteparse_max_pages', 1000, 1);
             this.ensureNumber('liteparse_dpi', 150, 72);
             this.ensureInt('liteparse_num_workers', 2, 1);
@@ -121,8 +125,43 @@
                     </div>
                     <div class="field-control">
                         <input type="number" min="1" step="1"
-                            @change="ensureNumber('gather_timeout', 120, 1)"
+                            @change="ensureNumber('gather_timeout', 300, 1)"
                             x-model.number="config.gather_timeout" />
+                    </div>
+                </div>
+
+                <div class="section-title">Scanned PDFs</div>
+                <div class="section-description">
+                    Text taken from a scan can lose decimal points. A vision model can read the page pictures too.
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Read scanned pages from the image</div>
+                        <div class="field-description">
+                            Uses the vision model, or a Main model with vision. About 10-40 seconds a page.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <select x-model="config.pdf_vision_read">
+                            <option value="auto">Only with a model on this PC or network</option>
+                            <option value="true">Always, also with a cloud model</option>
+                            <option value="false">Off</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Most pages to read</div>
+                        <div class="field-description">
+                            Later pages keep the extracted text only.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <input type="number" min="1" step="1"
+                            @change="ensureInt('pdf_vision_max_pages', 10, 1)"
+                            x-model.number="config.pdf_vision_max_pages" />
                     </div>
                 </div>
 

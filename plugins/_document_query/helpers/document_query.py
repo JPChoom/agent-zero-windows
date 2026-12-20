@@ -6,6 +6,7 @@ a thread pool and bounded by configurable timeouts.
 """
 
 import asyncio
+import hashlib
 import json
 import threading
 from datetime import datetime
@@ -21,6 +22,7 @@ from helpers.print_style import PrintStyle
 from helpers.vector_db import VectorDB
 from agent import Agent
 
+from plugins._document_query.helpers import scan_reader
 from plugins._document_query.helpers.fetch import FetchedDocument, fetch_public_resource
 from plugins._document_query.helpers.parsers import BaseParser, get_parsers_for_mimetype
 
@@ -61,6 +63,12 @@ def _parser_semaphore(config: dict) -> asyncio.Semaphore:
             semaphore = asyncio.Semaphore(concurrency)
             _PARSER_SEMAPHORES[key] = semaphore
         return semaphore
+
+
+def _uri_filter(uri: str) -> str:
+    """Filter for one document's chunks. repr() because a Windows path inside
+    plain quotes is not a valid string (\\U, \\a) and then matches nothing."""
+    return f"document_uri == {uri!r}"
 
 
 def _load_config(agent: Agent) -> dict:
@@ -212,7 +220,7 @@ class DocumentQueryStore:
             return []
         document_uri = self.normalize_uri(document_uri)
         chunks = await self.vector_db.search_by_metadata(
-            filter=f"document_uri == '{document_uri}'",
+            filter=_uri_filter(document_uri),
         )
         PrintStyle.standard(f"Found {len(chunks)} chunks for document: {document_uri}")
         return chunks
@@ -229,7 +237,7 @@ class DocumentQueryStore:
             return False
         document_uri = self.normalize_uri(document_uri)
         chunks = await self.vector_db.search_by_metadata(
-            filter=f"document_uri == '{document_uri}'",
+            filter=_uri_filter(document_uri),
         )
         if not chunks:
             return False
@@ -261,7 +269,7 @@ class DocumentQueryStore:
         self, document_uri: str, query: str, limit: int = 10, threshold: float = 0.5
     ) -> List[Document]:
         return await self.search_documents(
-            query, limit, threshold, f"document_uri == '{document_uri}'"
+            query, limit, threshold, _uri_filter(document_uri)
         )
 
     async def list_documents(self) -> List[str]:
@@ -334,7 +342,7 @@ class DocumentQueryHelper:
             await self.agent.handle_intervention()
             self.progress_callback(f"Searching documents with query: {optimized_query}")
             doc_filter = " or ".join(
-                [f"document_uri == '{uri}'" for uri in normalized_uris]
+                [_uri_filter(uri) for uri in normalized_uris]
             )
             chunks = await self.store.search_documents(
                 query=optimized_query, limit=search_limit,
@@ -445,6 +453,10 @@ class DocumentQueryHelper:
         document_uri_norm = self.store.normalize_uri(document.uri)
         await self.agent.handle_intervention()
         exists = await self.store.document_exists(document_uri_norm)
+        digest = hashlib.sha256(document.content).hexdigest()
+        if exists:  # the indexed copy is only good while the file is unchanged
+            indexed = await self.store.get_document(document_uri_norm)
+            exists = bool(indexed) and indexed.metadata.get("content_sha256") == digest
         document_content = ""
 
         if not exists:
@@ -462,12 +474,17 @@ class DocumentQueryHelper:
                 timeout=per_doc_timeout,
                 thread_offload=thread_offload,
             )
+            if document.mimetype == "application/pdf":
+                with document.local_file() as file_path:
+                    document_content = await scan_reader.add_page_readings(
+                        self.agent, file_path, document_content, self.config, self.progress_callback
+                    )
             if add_to_db:
                 self.progress_callback(f"Indexing document")
                 await self.agent.handle_intervention()
                 async with self.store_lock:
                     success, ids = await self.store.add_document(
-                        document_content, document_uri_norm
+                        document_content, document_uri_norm, {"content_sha256": digest}
                     )
                 if not success:
                     self.progress_callback(f"Failed to index document")

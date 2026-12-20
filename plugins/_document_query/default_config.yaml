@@ -6,7 +6,7 @@ fetch_timeout: 30            # HTTP fetch connect/read timeout
 fetch_retries: 3             # HTTP retry attempts
 fetch_retry_backoff: 1.0     # delay between HTTP retry attempts
 per_document_timeout: 60     # max time for a single document parse
-gather_timeout: 120          # max time for all documents combined in one call
+gather_timeout: 300          # max time for all documents combined in one call
 
 # --- Parser settings ---
 parser_concurrency: 1        # max parser jobs running across all chats in this process
@@ -35,3 +35,11 @@ liteparse_ocr_auto_disable_pages: 30   # OCR-on runtime climbs sharply around th
 liteparse_ocr_auto_sample_pages: 5
 pdf_ocr_fallback: true       # enable legacy Tesseract fallback after PyMuPDF
 thread_offload: true         # offload sync parsers to thread pool
+
+# --- Scanned PDFs ---
+# Pages that are pictures are also read by the vision model (or a Main model
+# with vision): extracted text alone loses decimal points. auto = only when that
+# model runs on this PC or a private network; true = also a cloud model; false = off.
+pdf_vision_read: auto
+pdf_vision_max_pages: 10
+pdf_vision_budget_seconds: 150   # stop reading further pages after this

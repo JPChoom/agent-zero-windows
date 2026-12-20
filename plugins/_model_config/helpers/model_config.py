@@ -872,8 +872,10 @@ def build_vision_model(agent=None):
     """
     cfg = get_vision_model_config(agent)
     mc = build_model_config(cfg, models.ModelType.CHAT)
+    # Reading an image needs no hidden thinking: it multiplies the time (31 s
+    # against 4 s measured) and runs a page transcription past its timeout.
     model = models.get_chat_model(
-        mc.provider, mc.name, model_config=mc, **mc.build_kwargs()
+        mc.provider, mc.name, model_config=mc, **utility_kwargs(mc.provider, mc.build_kwargs())
     )
     model.a0_perf_role = "vision"
     return model

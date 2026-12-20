@@ -1,25 +1,13 @@
-import asyncio
 from helpers.print_style import PrintStyle
 from helpers.tool import Tool, Response
 from helpers import runtime, files, plugins, ephemeral_images, images, chat_media
 from mimetypes import guess_type
 from helpers import history
 from plugins._model_config.helpers import model_config as model_config_helper
+from plugins._model_config.helpers import vision_read
 
 # image token estimation for context window
 TOKENS_ESTIMATE = 1500
-
-# Keep the sidecar's own turn small and bounded - it captions one image at
-# a time, not a conversation, so it should never be the thing that hangs
-# vision_load.
-VISION_SIDECAR_TIMEOUT_SECONDS = 60
-VISION_SIDECAR_SYSTEM_PROMPT = (
-    "Describe this image factually and concisely for another AI model that "
-    "cannot see it. Cover what's visible: subjects, text, layout, colors, "
-    "and anything a user would need to know to discuss the image. 2-4 "
-    "sentences. No preamble."
-)
-
 
 class VisionLoad(Tool):
     async def execute(self, paths: list[str] = [], **kwargs) -> Response:
@@ -221,17 +209,7 @@ class VisionLoad(Tool):
         rather than silently dropping the image."""
         try:
             data_url = await runtime.call_development_function(images.to_data_url, image_path)
-            vision_model = model_config_helper.build_vision_model(self.agent)
-            caption, _reasoning = await asyncio.wait_for(
-                vision_model.unified_call(
-                    system_message=VISION_SIDECAR_SYSTEM_PROMPT,
-                    user_message=[{"type": "image_url", "image_url": {"url": data_url}}],
-                ),
-                timeout=VISION_SIDECAR_TIMEOUT_SECONDS,
-            )
-            caption = (caption or "").strip()
-            if not caption:
-                raise ValueError("empty caption")
+            caption = await vision_read.read_image(self.agent, data_url)
         except Exception as e:
             PrintStyle.error(f"Vision sidecar caption failed for '{path}': {e}")
             return {
