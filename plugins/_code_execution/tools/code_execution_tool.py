@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 import re
 import shlex
+import sys
 import tempfile
 import time
 
@@ -88,6 +89,30 @@ def _write_powershell_script_invocation(body: str) -> str:
         f"& '{escaped_path}'; "
         f"Remove-Item -LiteralPath '{escaped_path}' -Force -ErrorAction SilentlyContinue"
     )
+
+
+HELPERS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "helpers")
+
+
+def _ps_quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _windows_snippet_command(runtime_name: str, code: str) -> str:
+    """The one-line PowerShell command that runs a Python or Node snippet:
+    the code goes through a temp file, which the runner deletes."""
+    if runtime_name == "python":
+        suffix, runner = ".py", "run_snippet.py"
+        program = sys.executable
+        # A windowless start (pythonw) would swallow all output.
+        if os.path.basename(program).lower() == "pythonw.exe":
+            program = os.path.join(os.path.dirname(program), "python.exe")
+    else:
+        suffix, runner, program = ".js", "run_snippet.js", "node"
+    fd, path = tempfile.mkstemp(suffix=suffix, prefix="a0-code-")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(code)
+    return f"& {_ps_quote(program)} {_ps_quote(os.path.join(HELPERS, runner))} {_ps_quote(path)}"
 
 
 @dataclass
@@ -231,15 +256,19 @@ class CodeExecution(Tool):
 
     async def execute_python_code(self, cfg: dict, session: int, code: str, reset: bool = False):
         code = self._local_paths(cfg, code, code=True)
-        escaped_code = shlex.quote(code)
-        command = f"ipython -c {escaped_code}"
+        if runtime.is_windows() and not cfg["ssh_enabled"]:
+            command = _windows_snippet_command("python", code)
+        else:
+            command = f"ipython -c {shlex.quote(code)}"
         prefix = "python> " + self.format_command_for_output(code) + "\n\n"
         return await self.terminal_session(cfg, session, command, reset, prefix)
 
     async def execute_nodejs_code(self, cfg: dict, session: int, code: str, reset: bool = False):
         code = self._local_paths(cfg, code, code=True)
-        escaped_code = shlex.quote(code)
-        command = f"node /exe/node_eval.js {escaped_code}"
+        if runtime.is_windows() and not cfg["ssh_enabled"]:
+            command = _windows_snippet_command("nodejs", code)
+        else:
+            command = f"node /exe/node_eval.js {shlex.quote(code)}"
         prefix = "node> " + self.format_command_for_output(code) + "\n\n"
         return await self.terminal_session(cfg, session, command, reset, prefix)
 

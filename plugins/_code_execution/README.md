@@ -7,8 +7,8 @@ Run terminal commands and execute Python or Node.js code through Agent Zero usin
 This plugin provides the code execution tool used by agents for development tasks. It supports:
 
 - **Terminal commands** in interactive shell sessions
-- **Python execution** through `ipython -c`
-- **Node.js execution** through `node /exe/node_eval.js`
+- **Python execution**: on a native Windows install through `helpers/run_snippet.py` with A0W's own Python; in Docker or over SSH through `ipython -c`
+- **Node.js execution**: on a native Windows install through `helpers/run_snippet.js`; in Docker or over SSH through `node /exe/node_eval.js`
 - **Persistent sessions** keyed by session number
 - **Session reset and output retrieval**
 - **Local or SSH-backed execution** depending on plugin configuration
