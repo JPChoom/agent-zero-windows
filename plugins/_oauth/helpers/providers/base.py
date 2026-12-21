@@ -2,18 +2,24 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import tempfile
 import importlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from helpers import runtime
+
 
 CODEX_PROVIDER_ID = "codex_oauth"
 GITHUB_COPILOT_PROVIDER_ID = "github_copilot_oauth"
 GEMINI_API_PROVIDER_ID = "gemini_api_oauth"
 XAI_GROK_PROVIDER_ID = "xai_grok_oauth"
-DUMMY_API_KEY = "oauth"
+# The key A0W's own model calls present to the local account proxy. It is a
+# secret of this process (kept across plugin reloads), so a loopback caller
+# without it is refused.
+DUMMY_API_KEY = vars(runtime).setdefault("_oauth_proxy_key", secrets.token_urlsafe(32))
 
 
 class ProviderError(Exception):

@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from plugins._oauth.helpers.providers import DUMMY_API_KEY
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
@@ -1037,7 +1039,7 @@ def test_github_copilot_streaming_proxy_streams_successful_upstream(monkeypatch)
         method="POST",
         host="localhost",
         remote_addr="127.0.0.1",
-        headers={},
+        headers={"Authorization": "Bearer " + DUMMY_API_KEY},
         args={},
         get_json=lambda silent=True: {"stream": True, "model": "gpt-5.2"},
     )
@@ -1116,7 +1118,7 @@ def test_github_copilot_proxy_does_not_send_bearer_token_to_malicious_base_url(m
         method="POST",
         host="localhost",
         remote_addr="127.0.0.1",
-        headers={},
+        headers={"Authorization": "Bearer " + DUMMY_API_KEY},
         args={},
         get_json=lambda silent=True: {"stream": False, "model": "gpt-5.2"},
     )
@@ -1232,7 +1234,7 @@ def test_xai_proxy_does_not_send_bearer_token_to_malicious_base_url(monkeypatch)
         method="POST",
         host="localhost",
         remote_addr="127.0.0.1",
-        headers={},
+        headers={"Authorization": "Bearer " + DUMMY_API_KEY},
         args={},
         get_json=lambda silent=True: {"stream": False, "model": "grok-4.3"},
     )

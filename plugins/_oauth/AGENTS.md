@@ -39,7 +39,7 @@
 - Token files are password-equivalent credentials. Store them under plugin-owned `usr/plugins/_oauth/<provider>/auth.json` paths with private permissions, and do not share rotating refresh-token files with external CLIs.
 - Stored upstream base URLs and OAuth token endpoints must be validated against provider-owned allowlists before sending bearer or refresh tokens.
 - Browser callback providers must support manual callback paste when the browser cannot reach the local callback route.
-- Local proxy routes must remain loopback or token protected and must not add broad CORS access. "Loopback" excludes requests carrying proxy/forwarding headers (a tunnel client also connects from localhost) - see `helpers/access_control.py`; token comparison is constant-time.
+- Local proxy routes must always require a credential and must not add broad CORS access: either this process's `DUMMY_API_KEY` (random per process, attached to A0W's own calls by `_functions/models/_merge_provider_defaults/end/_20_oauth_proxy_key.py` and `get_api_key/end/_20_oauth_account_dummy_key.py`) or the configured external `proxy_token`. Being on loopback is never enough: any program on the PC and any tunnel client connects from there. Token comparison is constant-time.
 
 ## Work Guidance
 

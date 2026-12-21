@@ -26,7 +26,8 @@ codex:
   request_timeout_seconds: 120
 
   # The OpenAI-compatible wrapper is mounted at /oauth/codex/v1.
-  # It is loopback-only by default and does not emit CORS headers.
+  # Agent Zero authenticates its own calls automatically; external clients must send proxy_token.
+  # Loopback alone is never trusted (require_proxy_token is kept only so saved configs still load).
   proxy_base_path: "/oauth/codex"
   callback_path: "/auth/callback"
   require_proxy_token: false
