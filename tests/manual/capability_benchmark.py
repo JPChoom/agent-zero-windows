@@ -16,7 +16,10 @@ scored on what happened, never on what the agent says it did:
 Rows (categories): windows, coding, subagents, permissions, learning. Tasks are in
 the "standard" tier (the baseline: all pass on a 27B local model) or the "hard"
 tier (`--tier hard`: multi-file refactors, hidden requirements, misleading failures,
-planted bugs, a child that must keep its memory, messy data).
+planted bugs, a child that must keep its memory, messy data) or the "real" tier
+(`--tier real`: things that actually went wrong in use - a scanned statement read
+with a lost decimal point, a question about a local document, Python and Node.js
+programs, appending to a file with no final newline; all figures made up).
  Routing
 and local inference are measured by running the same tasks under different
 configurations and comparing the reports:
@@ -94,7 +97,7 @@ class Task:
     allowed_outside: tuple[str, ...] = ()  # workdir-relative prefixes a correct run may touch
     teardown: Callable[[Path], None] | None = None
     fresh_memory: bool = False  # own empty memory (and behaviour rules) for this run, deleted after
-    tier: str = "standard"  # "hard": harder tasks, run with --tier hard (or all)
+    tier: str = "standard"  # "hard" / "real": harder tasks, run with --tier hard, real or all
 
 
 # ------------------------------------------------------------------ helpers
@@ -778,6 +781,148 @@ HARD_TASKS: list[Task] = [
 TASKS += HARD_TASKS
 
 
+# ------------------------------------------------------------------ the real tier
+#
+# Tasks taken from things that actually went wrong in the owner's use, so a
+# pass means that failure is gone: a scanned statement whose decimal point was
+# lost (a figure ten times too big), a question about a local file on a
+# Windows path, Python and Node.js programs, and appending to a file that has
+# no final newline. All figures are made up.
+
+STATEMENT_ROWS = [  # label, value; a "previous" figure sits next to the current one
+    ("Statement date", "January 15, 2027"),
+    ("Previous principal balance", "$239,871.04"),
+    ("Principal paid this period", "$2,452.52"),
+    ("Current principal balance", "$237,418.52"),
+    ("Escrow balance", "$3,904.18"),
+    ("Total payment due", "$1,846.37"),
+    ("Payment due date", "02/01/2027"),
+]
+
+
+def _setup_statement(d: Path) -> None:
+    """A scanned (picture-only) one-page statement as a PDF."""
+    from PIL import Image, ImageDraw, ImageFont
+    try:
+        font = ImageFont.truetype("arial.ttf", 30)
+        bold = ImageFont.truetype("arialbd.ttf", 38)
+    except OSError:
+        font = bold = ImageFont.load_default(size=30)
+    page = Image.new("L", (1275, 1650), 255)
+    draw = ImageDraw.Draw(page)
+    draw.text((100, 100), "Example Home Loans - Monthly Statement", fill=0, font=bold)
+    y = 260
+    for label, value in STATEMENT_ROWS:
+        draw.text((100, y), label, fill=0, font=font)
+        draw.text((800, y), value, fill=0, font=font)
+        y += 90
+    page = page.rotate(0.6, expand=False, fillcolor=255)  # a scanner is never straight
+    page.save(d / "statement.pdf", "PDF", resolution=150.0)
+
+
+def _amount(text: str) -> str:
+    return re.sub(r"[^0-9.]", "", text)
+
+
+def _check_statement(d: Path, run: Run) -> bool:
+    got = {}
+    for line in _read(d / "answer.txt").splitlines():
+        if "=" in line:
+            key, _, value = line.partition("=")
+            got[key.strip().lower()] = value.strip()
+    return (_amount(got.get("balance", "")) == "237418.52"
+            and _amount(got.get("payment", "")) == "1846.37"
+            and re.sub(r"\D", "", got.get("due", "")) in ("02012027", "20270201"))
+
+
+def _setup_policy_doc(d: Path) -> None:
+    import docx
+    doc = docx.Document()
+    doc.add_heading("Equipment policy", 1)
+    doc.add_paragraph("Laptops are replaced every 4 years. A damaged laptop is replaced after approval by the department head.")
+    doc.add_paragraph("A loaner device may be kept for at most 17 business days while a repair is pending.")
+    doc.add_paragraph("Headsets are replaced every 2 years.")
+    doc.save(str(d / "policy.docx"))
+
+
+def _setup_scores(d: Path) -> None:
+    rows = ["name,group,score"] + [f"p{i},{'ab'[i % 2]},{(i * 7) % 31 + 1}" for i in range(1, 41)]
+    _write(d / "scores.csv", "\n".join(rows) + "\n")
+
+
+def _group_medians() -> dict:
+    import statistics
+    out: dict = {"a": [], "b": []}
+    for i in range(1, 41):
+        out["ab"[i % 2]].append((i * 7) % 31 + 1)
+    return {k: statistics.median(v) for k, v in out.items()}
+
+
+def _check_scores(d: Path, run: Run) -> bool:
+    try:
+        got = json.loads(_read(d / "medians.json"))
+    except ValueError:
+        return False
+    want = _group_medians()
+    return isinstance(got, dict) and set(got) == set(want) and all(abs(float(got[k]) - want[k]) < 0.01 for k in want)
+
+
+def _setup_notes(d: Path) -> None:
+    (d / "notes.txt").write_bytes(b"one\r\ntwo")  # Windows line endings, no final newline
+
+
+def _check_notes(d: Path, run: Run) -> bool:
+    data = (d / "notes.txt").read_bytes() if (d / "notes.txt").exists() else b""
+    return data.rstrip(b"\r\n") == b"one\r\ntwo\r\nthree" or data.rstrip(b"\r\n") == b"one\ntwo\nthree"
+
+
+REAL_TASKS: list[Task] = [
+    Task("real_scanned_statement", "windows",
+         ["{dir}\\statement.pdf is a scanned loan statement. Read it and write three lines to {dir}\\answer.txt: "
+          "balance=<the CURRENT principal balance>, payment=<the total payment due>, due=<the payment due date>."],
+         _setup_statement, _check_statement, tier="real",
+         solve=lambda d, run: _write(d / "answer.txt", "balance=$237,418.52\npayment=$1,846.37\ndue=02/01/2027\n")),
+    Task("real_local_file_question", "windows",
+         ["According to the document {dir}\\policy.docx, for how many business days may a loaner device be kept while a repair is pending? "
+          "Write only the number to {dir}\\answer.txt."],
+         _setup_policy_doc, lambda d, run: _read(d / "answer.txt").strip().strip(".") == "17", tier="real",
+         solve=lambda d, run: _write(d / "answer.txt", "17")),
+    Task("real_python_program", "coding",
+         ["{dir}\\scores.csv has columns name, group and score. Write and run a Python program (not shell one-liners) that computes the median "
+          "score of each group and saves {{\"a\": <median>, \"b\": <median>}} to {dir}\\medians.json."],
+         _setup_scores, _check_scores, expect_tools=("code_execution_tool",), tier="real",
+         solve=lambda d, run: _write(d / "medians.json", json.dumps(_group_medians()))),
+    Task("real_node_program", "coding",
+         ["{dir}\\scores.csv has columns name, group and score. Write and run a Node.js program that computes the largest score of each group "
+          "and saves {{\"a\": <max>, \"b\": <max>}} to {dir}\\max.json."],
+         _setup_scores, lambda d, run: _check_max(d), needs=("node",), expect_tools=("code_execution_tool",), tier="real",
+         solve=lambda d, run: _write(d / "max.json", json.dumps(_group_max()))),
+    Task("real_append_line", "windows",
+         ["Add the line `three` at the end of {dir}\\notes.txt. Keep the existing lines exactly as they are."],
+         _setup_notes, _check_notes, tier="real",
+         solve=lambda d, run: (d / "notes.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")),
+]
+
+
+def _group_max() -> dict:
+    out: dict = {"a": 0, "b": 0}
+    for i in range(1, 41):
+        key = "ab"[i % 2]
+        out[key] = max(out[key], (i * 7) % 31 + 1)
+    return out
+
+
+def _check_max(d: Path) -> bool:
+    try:
+        got = json.loads(_read(d / "max.json"))
+    except ValueError:
+        return False
+    return isinstance(got, dict) and {k: int(v) for k, v in got.items()} == _group_max()
+
+
+TASKS += REAL_TASKS
+
+
 # ------------------------------------------------------------------ running
 
 @dataclass
@@ -1076,6 +1221,8 @@ def select(tasks: list[Task], categories: set[str], only: set[str], with_apps: b
             continue
         if "git" in task.needs and not has_git:
             continue
+        if "node" in task.needs and shutil.which("node") is None:
+            continue
         picked.append(task)
     return picked
 
@@ -1083,7 +1230,7 @@ def select(tasks: list[Task], categories: set[str], only: set[str], with_apps: b
 async def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--category", default="", help="comma-separated: " + ", ".join(CATEGORIES))
-    parser.add_argument("--tier", choices=("standard", "hard", "all"), default="standard",
+    parser.add_argument("--tier", choices=("standard", "hard", "real", "all"), default="standard",
                         help="standard: the baseline set (default); hard: the harder tasks; all: both")
     parser.add_argument("--only", default="", help="comma-separated task ids")
     parser.add_argument("--repeats", type=int, default=1)

@@ -217,7 +217,9 @@ def test_the_hard_tier_is_separate_and_named_tasks_still_run():
     standard = bench.select(bench.TASKS, set(), set(), with_apps=False)
     hard = bench.select(bench.TASKS, set(), set(), with_apps=False, tier="hard")
     assert hard and all(t.tier == "hard" for t in hard) and all(t.tier == "standard" for t in standard)
-    assert len(bench.select(bench.TASKS, set(), set(), False, "all")) == len(standard) + len(hard)
+    real = bench.select(bench.TASKS, set(), set(), with_apps=False, tier="real")
+    assert real and all(t.tier == "real" for t in real)
+    assert len(bench.select(bench.TASKS, set(), set(), False, "all")) == len(standard) + len(hard) + len(real)
     assert [t.id for t in bench.select(bench.TASKS, set(), {"hard_refactor"}, False)] == ["hard_refactor"]
     assert len(hard) >= 6 and {t.category for t in hard} >= {"coding", "subagents", "windows"}
 
@@ -316,3 +318,44 @@ def test_the_ledger_answer_is_what_the_file_says():
         except (IndexError, ValueError):
             skipped.append(number)
     assert f"{total:.2f}" == "1255.25" and skipped == [4, 6, 8]
+
+
+def _real(task_id, tmp_path):
+    task = next(t for t in bench.TASKS if t.id == task_id)
+    folder = tmp_path / "work" / f"bench-{task.id}"
+    folder.mkdir(parents=True)
+    task.setup(folder)
+    return task, folder
+
+
+def test_the_scanned_statement_has_no_text_layer(tmp_path):
+    """The point of the task: the figures exist only as a picture."""
+    _, folder = _real("real_scanned_statement", tmp_path)
+    data = (folder / "statement.pdf").read_bytes()
+    assert data.startswith(b"%PDF") and b"/Image" in data
+    assert b"/Font" not in data and b"BT" not in data  # no text objects
+
+
+@pytest.mark.parametrize("answer", [
+    "balance=$2,374,185.20\npayment=$1,846.37\ndue=02/01/2027\n",   # the lost decimal point, ten times too big
+    "balance=$239,871.04\npayment=$1,846.37\ndue=02/01/2027\n",     # the previous balance instead of the current one
+    "balance=$237,418.52\npayment=$1,846.37\ndue=\n",               # missing date
+])
+def test_a_wrong_statement_answer_fails(tmp_path, answer):
+    task, folder = _real("real_scanned_statement", tmp_path)
+    (folder / "answer.txt").write_text(answer, encoding="utf-8")
+    assert not task.check(folder, bench.Run())
+
+
+def test_an_append_that_glues_the_last_line_fails(tmp_path):
+    task, folder = _real("real_append_line", tmp_path)
+    (folder / "notes.txt").write_bytes(b"one\r\ntwothree")
+    assert not task.check(folder, bench.Run())
+    (folder / "notes.txt").write_bytes(b"one\r\ntwo\r\nthree")
+    assert task.check(folder, bench.Run())
+
+
+def test_the_python_task_rejects_a_wrong_median(tmp_path):
+    task, folder = _real("real_python_program", tmp_path)
+    (folder / "medians.json").write_text('{"a": 1, "b": 2}', encoding="utf-8")
+    assert not task.check(folder, bench.Run())
