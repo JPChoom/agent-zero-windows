@@ -14,6 +14,7 @@
 ## Local Contracts
 
 - Respect configured size, timeout, retry, parser concurrency, and OCR limits.
+- Remote (http/https) downloads go only through `helpers/network.fetch_public_http_resource`, which refuses non-public targets at every redirect hop; a refusal is final (not retried). Do not fetch a URL with a plain client here.
 - An indexed document is reused only while its content hash is unchanged.
 - Filter a document's chunks only through `_uri_filter`: a Windows path in plain quotes matches nothing.
 - A PDF page that is mostly one picture (a scan) is also read by the vision model (`helpers/scan_reader.py`): the reading goes ahead of the extracted text, which is marked as machine-read. Extracted text alone loses decimal points, and a prompt asking the Main model to look at the page did not work. `pdf_vision_read: auto` sends page images only to a model on this PC or a private network; any failure keeps the extracted text with the warning.

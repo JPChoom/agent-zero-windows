@@ -24,6 +24,7 @@
 
 ## Runtime Contracts
 
+- Only a token passed explicitly to `connect_to_agent` is sent. No environment fallback (`A2A_TOKEN`): the destination URL can be chosen by the model, so an ambient token would leak to it.
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem writes, network calls, WebSocket state, settings/state persistence, secret handling, scheduler state.

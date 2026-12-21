@@ -1,3 +1,4 @@
+import re
 import zipfile
 import json
 import os
@@ -27,7 +28,9 @@ class BackupService:
 
     def __init__(self):
         self.agent_zero_version = self._get_agent_zero_version()
-        self.agent_zero_root = files.get_abs_path("")  # Resolved Agent Zero root
+        # Resolved Agent Zero root, always with forward slashes and no trailing
+        # one: patterns, archive names and metadata all use that form.
+        self.agent_zero_root = self._slashes(files.get_abs_path("")).rstrip("/") or "/"
 
         # Build base paths map for pattern resolution
         self.base_paths = {
@@ -58,7 +61,7 @@ class BackupService:
         Only includes Agent Zero project directory patterns.
         """
         # Ensure paths don't have double slashes
-        agent_root = self.agent_zero_root.rstrip('/')
+        agent_root = self._slashes(self.agent_zero_root).rstrip('/')
 
         return f"""# User data
 # All persistent user data is now centralized in /usr for easier backup and restore
@@ -147,7 +150,7 @@ class BackupService:
                 "path": os.environ.get("PATH", "")[:200] + "..." if len(os.environ.get("PATH", "")) > 200 else os.environ.get("PATH", ""),
                 "timezone": Localization.get().get_timezone(),
                 "working_directory": os.getcwd(),
-                "agent_zero_root": files.get_abs_path(""),
+                "agent_zero_root": self._slashes(self.agent_zero_root),
                 "runtime_mode": "development" if runtime.is_development() else "production"
             }
         except Exception as e:
@@ -195,6 +198,15 @@ class BackupService:
         relative_path = file_path.lstrip('/')
         return relative_path in explicit_patterns
 
+    @staticmethod
+    def _slashes(path: str) -> str:
+        return path.replace("\\", "/")
+
+    @staticmethod
+    def _without_drive(path: str) -> str:
+        """Archives drop a Windows drive letter, so match roots without it too."""
+        return re.sub(r"^[A-Za-z]:", "", path)
+
     def _translate_patterns(self, patterns: List[str], backup_metadata: Dict[str, Any]) -> List[str]:
         """Translate patterns from backed up system to current system.
 
@@ -220,11 +232,12 @@ class BackupService:
             return patterns
 
         # Ensure paths have consistent trailing slash handling
-        backed_up_agent_root = backed_up_agent_root.rstrip('/')
-        current_agent_root = current_agent_root.rstrip('/')
+        backed_up_agent_root = self._slashes(backed_up_agent_root).rstrip('/')
+        current_agent_root = self._slashes(current_agent_root).rstrip('/')
 
         translated_patterns = []
         for pattern in patterns:
+            pattern = self._slashes(pattern)
             # Check if the pattern starts with the backed up agent zero root
             if pattern.startswith(backed_up_agent_root + '/') or pattern == backed_up_agent_root:
                 # Replace the backed up root with the current root
@@ -527,7 +540,15 @@ class BackupService:
 
                     # Translate path from backed up system to current system
                     # Use original metadata for path translation (environment_info needed for this)
-                    target_path = self._translate_restore_path(archive_path, original_backup_metadata)
+                    try:
+                        target_path = self._translate_restore_path(archive_path, original_backup_metadata)
+                    except ValueError:
+                        skipped_files.append({
+                            "archive_path": archive_path,
+                            "original_path": original_path,
+                            "reason": "unsafe_path"
+                        })
+                        continue
 
                     # For pattern matching, we need to use the translated path (current system)
                     # so that patterns like "/home/rafael/a0/data/**" can match files correctly
@@ -629,6 +650,12 @@ class BackupService:
                 # Use user-edited metadata if provided, otherwise fall back to original
                 backup_metadata = user_edited_metadata if user_edited_metadata else original_backup_metadata
 
+                archive_files = [name for name in zipf.namelist()
+                                 if name not in ["metadata.json", "checksums.json"]]
+                # Reject unsafe members before cleanup or extraction changes existing files.
+                for archive_path in archive_files:
+                    self._translate_restore_path(archive_path, original_backup_metadata)
+
                 # Perform clean before restore if requested
                 if clean_before_restore:
                     # Use user-edited metadata for clean operations so patterns from ACE editor are used
@@ -650,10 +677,6 @@ class BackupService:
                                 "real_path": delete_info.get("real_path", "unknown"),
                                 "error": f"Failed to delete: {str(e)}"
                             })
-
-                # Get files from archive (excluding metadata files)
-                archive_files = [name for name in zipf.namelist()
-                                 if name not in ["metadata.json", "checksums.json"]]
 
                 # Create pathspec for restore patterns if provided
                 restore_spec = None
@@ -780,32 +803,31 @@ class BackupService:
         # Get current agent zero root path
         current_agent_root = self.agent_zero_root
 
-        # If we don't have the backed up root path, use original path with leading slash
-        if not backed_up_agent_root:
-            return "/" + archive_path.lstrip('/')
+        archive_path_slashes = self._slashes(archive_path)
+        absolute_archive_path = archive_path_slashes if archive_path_slashes.startswith('/') else "/" + archive_path_slashes
+        current_agent_root = self._slashes(current_agent_root).rstrip('/')
+        backed_up_agent_root = self._slashes(backed_up_agent_root).rstrip('/')
 
-        # Ensure paths have consistent trailing slash handling
-        backed_up_agent_root = backed_up_agent_root.rstrip('/')
-        current_agent_root = current_agent_root.rstrip('/')
+        translated_path = absolute_archive_path
+        if backed_up_agent_root:
+            for old_root in (backed_up_agent_root, self._without_drive(backed_up_agent_root)):
+                if old_root and (absolute_archive_path == old_root or absolute_archive_path.startswith(old_root + '/')):
+                    # Replace the backed up root with the current root
+                    translated_path = current_agent_root + absolute_archive_path[len(old_root):]
+                    break
 
-        # Convert archive path to absolute path (add leading slash if missing)
-        if not archive_path.startswith('/'):
-            absolute_archive_path = "/" + archive_path
-        else:
-            absolute_archive_path = archive_path
-
-        # Check if the archive path starts with the backed up agent zero root
-        if absolute_archive_path.startswith(backed_up_agent_root + '/') or absolute_archive_path == backed_up_agent_root:
-            # Replace the backed up root with the current root
-            relative_path = absolute_archive_path[len(backed_up_agent_root):].lstrip('/')
-            if relative_path:
-                translated_path = current_agent_root + '/' + relative_path
-            else:
-                translated_path = current_agent_root
-            return translated_path
-        else:
-            # Path doesn't start with backed up agent root, return as-is
-            return absolute_archive_path
+        # Nothing may land outside this install, whatever the archive claims
+        # ("..", absolute or drive paths, links that lead out).
+        translated_path = os.path.abspath(translated_path)
+        restore_root = os.path.realpath(current_agent_root)
+        target_path = os.path.realpath(translated_path)
+        try:
+            inside = os.path.normcase(os.path.commonpath([restore_root, target_path])) == os.path.normcase(restore_root)
+        except ValueError:  # another drive
+            inside = False
+        if not inside:
+            raise ValueError(f"Backup entry escapes the restore root: {archive_path}")
+        return self._slashes(translated_path)
 
     async def _find_files_to_clean_with_user_metadata(self, user_metadata: Dict[str, Any], original_metadata: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Find existing files that match patterns from user-edited metadata for clean operations"""

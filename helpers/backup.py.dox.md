@@ -40,8 +40,10 @@
 
 ## Verification
 
+- Restore contract: `agent_zero_root` is kept with forward slashes and no trailing slash; every archive member is translated and checked to stay inside it (`_translate_restore_path` raises on `..`, absolute, other-drive or link escapes) before any cleanup or extraction, and the preview lists such members as `unsafe_path`. Archives drop a Windows drive letter, so roots are also matched without it.
 - Run targeted tests for changed helper behavior; run security regressions for auth, filesystem, WebSocket, tunnel, upload, or secret-handling helpers.
 - Related tests observed by source search:
+  - `tests/test_backup_restore_safety.py`
   - `tests/test_download_toast_regressions.py`
   - `tests/test_office_document_store.py`
   - `tests/test_self_update_tag_filter.py`
