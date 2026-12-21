@@ -2,7 +2,9 @@
 
 All notable changes to Agent Zero for Windows. Versions are git tags (`vX.Y`, or `vX.Y.Z` for patch releases).
 
-## Unreleased
+## v1.7.1
+
+Agent Zero can now drive a disposable Windows Sandbox, finds exact terms in its memory, reads scanned PDFs from the page image, and runs Python and Node.js on Windows. This release also closes a set of security holes, including one that let any program on your PC use a connected Codex account.
 
 ### New
 - **MTP draft length is a setting.** The Coding preset drafted 6 tokens ahead for every model; Qwen4-35B is faster at 3 (Settings > Models > Local model server). The default stays 6.
