@@ -17,6 +17,7 @@
 - On a native Windows install, Python and Node snippets are written to a temp file and run by `helpers/run_snippet.py` (the framework's own interpreter) and `helpers/run_snippet.js`; never put code on the PowerShell command line (POSIX quoting breaks, and a multi-line argument hangs the console at `>>`). SSH sessions still use `ipython -c` and `node_eval.js`.
 - Keep session concurrency, timeout, streaming, and reset behavior predictable.
 - Explicitly target local versus SSH execution runtimes.
+- A `code` argument that is not a string for the terminal, python, nodejs and input runtimes raises `RepairableException` so the model can fix the call.
 - Do not hardcode secrets, SSH credentials, or local user paths.
 - `__del__` methods on session objects (`TTYSession`, `LocalInteractiveSession`) must stay synchronous and never run or nest an event loop (`asyncio.run`, `run_until_complete`): garbage collection can fire mid-task-step, and a nested loop there drops that task's wakeup and freezes the agent permanently. Graceful shutdown belongs to callers that `await close()`.
 - Terminal sessions are stored per agent (`agent.get_data("_cet_state")`). They are ended (shell only, never its process tree, so GUI apps started from it keep running) by the `AgentContext` remove/reset hooks in `extensions/python/_functions/`, and when `call_subordinate` replaces a subordinate (`helpers/workspace.end_agent`), instead of whenever garbage collection runs. SSH sessions keep their own lifecycle.

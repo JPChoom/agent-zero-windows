@@ -501,8 +501,11 @@ class SecretsManager:
         existing_lines = self.parse_env_lines(existing_text)
         submitted_lines = self.parse_env_lines(submitted_text)
 
+        # Keys are matched case-insensitively: the Settings screen shows them
+        # upper-cased, so a stored "MyKey" comes back as "MYKEY" and would be
+        # treated as a new masked key (skipped) while the original was deleted.
         existing_pairs: Dict[str, EnvLine] = {
-            ln.key: ln
+            ln.key.upper(): ln
             for ln in existing_lines
             if ln.type == "pair" and ln.key is not None
         }
@@ -515,11 +518,12 @@ class SecretsManager:
                 continue
 
             key = sub.key
+            lookup = key.upper()
             submitted_val = sub.value or ""
 
-            if key in existing_pairs and submitted_val == self.MASK_VALUE:
+            if lookup in existing_pairs and submitted_val == self.MASK_VALUE:
                 # Replace mask with existing value, keep submitted key formatting
-                existing_val = existing_pairs[key].value or ""
+                existing_val = existing_pairs[lookup].value or ""
                 merged.append(
                     EnvLine(
                         raw=f"{key}={existing_val}",
@@ -529,7 +533,7 @@ class SecretsManager:
                         inline_comment=sub.inline_comment,
                     )
                 )
-            elif key not in existing_pairs and submitted_val == self.MASK_VALUE:
+            elif lookup not in existing_pairs and submitted_val == self.MASK_VALUE:
                 # Masked-only new key -> ignore
                 continue
             else:

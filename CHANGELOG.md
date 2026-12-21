@@ -16,6 +16,19 @@ All notable changes to Agent Zero for Windows. Versions are git tags (`vX.Y`, or
 - **Documents read through the vision model keep their numbers.** When the Main model has no vision, *vision_load* asked the vision model for a 2-4 sentence description, so a statement or invoice page lost most of its figures and the Main model could guess them. A document page is now transcribed, figure by figure; photos and screenshots are still described. The vision model also no longer spends time on hidden thinking.
 - **Python and Node.js code now runs on Windows.** The agent's `python` runtime called IPython, which a native install does not include, and any multi-line snippet left the terminal stuck at its `>>` prompt until it timed out; `nodejs` pointed at a script that only exists in the old Docker image. Snippets now run through the app's own Python and your Node.js.
 - **The GPU memory check no longer refuses models that fit.** It counts only what goes on the GPU - not the embedding table Gemma 3n and Qwen4 keep in system RAM, experts moved to the CPU, or layers beyond *GPU layers* - counts every file of a split model, and caps its safety margin at 1 GB.
+- **Saving the Secrets screen no longer deletes a secret with a lower-case letter in its name.** The screen shows names in capitals, so a stored `MyKey` came back as `MYKEY`, was treated as new and masked-only, and was dropped while the original was deleted. Names now match regardless of case.
+- **Emoji in a tool call no longer break the JSON parser.** A character written as a surrogate pair (an emoji sent as two escapes) is joined; a lone half becomes the replacement character instead of corrupting the string.
+- **Appending to a file with no final newline no longer glues the lines together.** The text editor wrote `three` straight after `two`, giving `twothree`; it now inserts the file's line ending first.
+- **A non-text `code` argument is sent back to the model to fix** instead of crashing the code-execution tool.
+
+### Security
+- **The connected-account proxy needs a key.** Codex (and the other account sign-ins) are served to Agent Zero through a local proxy that trusted any program running on this PC, so any local program - or a tunnel client, which also connects from this PC - could spend the connected account. Agent Zero now signs its own calls with a random per-run key and the proxy refuses everything else; external tools need the configured proxy token. The "token required" switch is gone because the token is now always required.
+- **Document downloads cannot be pointed at your network.** Fetching a URL for *document_query* now goes through the same public-addresses-only guard as the other web fetchers, so a link or a redirect to `localhost`, a private address or the cloud metadata address is refused.
+- **Restoring a backup cannot write outside the install.** Every file in the archive is checked before anything is cleaned or extracted, and a path that leaves the restore folder is refused. Backup and restore also work on Windows paths now (a restore went back to the original folder instead of the folder you restored into).
+- **Agent-to-agent calls no longer send `A2A_TOKEN` to other servers.** The token from the environment was attached to every call, including to addresses the model chose; only a token you pass explicitly is sent.
+
+### Dependencies
+- LiteLLM 1.102.4 to 1.104.0, OpenAI 2.41.1 to 2.54.0, and security floors raised for `anyio` (4.14.2), `multidict` (6.9.1), `aiohttp` (3.14.3), `urllib3` (2.8.0), `filelock` and `fsspec`. The hash-pinned lock file is regenerated.
 
 ## v1.7
 

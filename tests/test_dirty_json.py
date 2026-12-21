@@ -93,3 +93,16 @@ def test_value_can_still_end_before_quoted_key_when_comma_is_missing() -> None:
     parsed = DirtyJson.parse_string('{"first":"one" "second":"two"}')
 
     assert parsed == {"first": "one", "second": "two"}
+
+
+def test_escaped_surrogate_pair_becomes_one_character():
+    # \ud83c\udf78 is U+1F378; two lone surrogates cannot be encoded as UTF-8
+    # and crashed code execution and other tools.
+    text = DirtyJson.parse_string('{"a": "cheers \\ud83c\\udf78"}')["a"]
+    assert text == "cheers \U0001F378"
+    text.encode("utf-8")
+
+
+def test_lone_surrogate_is_replaced_instead_of_crashing():
+    for escape in ('\\ud83c', '\\udf78', '\\ud83cx'):
+        DirtyJson.parse_string('{"a": "' + escape + '"}')["a"].encode("utf-8")

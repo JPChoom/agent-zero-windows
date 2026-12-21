@@ -24,6 +24,7 @@
   - `get_keys(self) -> List[str]`
   - `get_secrets_for_prompt(self) -> str`
   - `create_streaming_filter(self) -> 'StreamingSecretsFilter'`
+- Keys are matched case-insensitively when a masked save is merged (`_merge_env`): the screen shows names upper-cased, and a case-sensitive match deleted any secret stored with lower-case letters.
 - Top-level functions:
 - `alias_for_key(key: str, placeholder: str=...) -> str`
 - `get_secrets_manager(context: 'AgentContext|None'=...) -> SecretsManager`

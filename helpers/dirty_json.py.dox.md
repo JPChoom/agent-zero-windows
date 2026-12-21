@@ -43,7 +43,7 @@
 
 - Run targeted tests for changed helper behavior; run security regressions for auth, filesystem, WebSocket, tunnel, upload, or secret-handling helpers.
 - Related tests observed by source search:
-  - `tests/test_dirty_json.py`
+  - `tests/test_dirty_json.py` (also covers escaped surrogate pairs: joined into one character, a lone surrogate becomes U+FFFD so the result always encodes as UTF-8)
   - `tests/test_projects.py`
 
 ## Child DOX Index

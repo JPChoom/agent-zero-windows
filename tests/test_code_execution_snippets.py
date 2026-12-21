@@ -47,3 +47,19 @@ def test_node_runs_several_lines_with_quotes_and_await(tmp_path):
     (tmp_path / "local.js").write_text("module.exports = 'from the folder';\n", encoding="utf-8")
     code = "const value = require('./local');\nawait new Promise(r => setTimeout(r, 1));\nconsole.log(`it's ${value}`);"
     assert "it's from the folder" in run("nodejs", code, tmp_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runtime", ["terminal", "python", "nodejs", "input"])
+@pytest.mark.parametrize("code", [["ls", "-la"], {"cmd": "ls"}, 42, None])
+async def test_code_that_is_not_a_string_is_sent_back_for_repair(runtime, code):
+    from helpers.errors import RepairableException
+    from plugins._code_execution.tools.code_execution_tool import CodeExecution
+
+    class Agent:
+        async def handle_intervention(self):
+            pass
+
+    tool = CodeExecution(agent=Agent(), name="code_execution_tool", method=None, args={"runtime": runtime, "code": code}, message="", loop_data=None)
+    with pytest.raises(RepairableException, match="must be a string|requires code to be a string"):
+        await tool.execute()
