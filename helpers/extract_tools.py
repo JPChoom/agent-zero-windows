@@ -117,11 +117,62 @@ def _trailing_tool_request(content: str) -> dict[str, Any] | None:
     return None
 
 
+def repair_final_tool_request(content: str) -> dict[str, Any] | None:
+    """A finished reply that is one tool call missing only its last closing brace.
+
+    Local models often end `..., "tool_args": {...}` and forget the brace that
+    closes the whole request; the call is otherwise complete, but it was
+    refused and the model repeated it until the turn was abandoned (2 of 29
+    benchmark runs). Only for a reply that is finished (never a stream still
+    being written): the whole reply is one object that starts with `{`, ends
+    with `}`, has exactly the root left open, and the last thing closed is the
+    value of "tool_args". It adds that one brace and nothing else, and the
+    result must be a valid tool request.
+    """
+    if not content or not isinstance(content, str):
+        return None
+    text = content.strip()
+    if not text.startswith("{") or not text.endswith("}"):
+        return None
+    if extract_tool_request(text) is not None:
+        return None  # already fine
+
+    stack: list[tuple[int, str]] = []
+    in_string = escaped = False
+    last_closed: tuple[int, str] | None = None
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "{[":
+            stack.append((index, char))
+        elif char in "}]":
+            if not stack or (char == "}") != (stack[-1][1] == "{"):
+                return None
+            last_closed = stack.pop()
+    if in_string or len(stack) != 1 or stack[0] != (0, "{"):
+        return None
+    if last_closed is None or last_closed[1] != "{":
+        return None
+    if re.search(r'"tool_args"\s*:\s*$', text[: last_closed[0]]) is None:
+        return None
+    request = _parse_json_root_object(text + "}")
+    return request if request is not None and _is_tool_request(request) else None
+
+
 def is_misformatted_tool_request(content: str) -> bool:
     if not content or not isinstance(content, str):
         return False
 
     content = content.strip()
+    if repair_final_tool_request(content) is not None:
+        return True  # a tool call, one brace short: not a plain answer
     roots = extract_json_root_strings(content)
     if (
         len(roots) > 1
