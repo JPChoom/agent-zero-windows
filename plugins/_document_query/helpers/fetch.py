@@ -19,6 +19,33 @@ from helpers.network import UnsafeUrlError, fetch_public_http_resource
 
 InterventionCallback = Callable[[], Awaitable[None]]
 
+# Python reads file types from the OS (the registry on Windows), so a PC
+# without Office has no type for .docx, .xlsx or .pptx and they were refused
+# as "unsupported". These are the types the parsers handle.
+_EXTRA_MIMETYPES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+    ".rtf": "application/rtf",
+    ".log": "text/plain",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".toml": "text/plain",
+    ".ini": "text/plain",
+    ".cfg": "text/plain",
+}
+
+
+def guess_mimetype(path: str) -> tuple[str | None, str | None]:
+    """`mimetypes.guess_type`, with the document types the OS may not know."""
+    mimetype, encoding = mimetypes.guess_type(path)
+    if mimetype is None and not encoding:
+        mimetype = _EXTRA_MIMETYPES.get(os.path.splitext(path.split("?", 1)[0])[1].lower())
+    return mimetype, encoding
+
 
 @dataclass(frozen=True)
 class FetchedDocument:
@@ -108,7 +135,7 @@ async def _fetch_file(
         raise ValueError(f"Invalid document path: {uri}")
 
     path = _fix_file_path(raw_path)
-    mimetype, encoding = mimetypes.guess_type(path)
+    mimetype, encoding = guess_mimetype(path)
     if encoding:
         raise ValueError(f"Compressed documents are unsupported '{encoding}' ({uri})")
     mimetype = mimetype or "application/octet-stream"
@@ -139,7 +166,7 @@ async def _fetch_http(
     retry_backoff = float(config.get("fetch_retry_backoff", 1.0))
     max_remote_bytes = int(config.get("max_remote_bytes", 50 * 1024 * 1024))
     parsed = urlparse(uri)
-    guessed_mimetype, encoding = mimetypes.guess_type(parsed.path or uri)
+    guessed_mimetype, encoding = guess_mimetype(parsed.path or uri)
     if encoding:
         raise ValueError(f"Compressed documents are unsupported '{encoding}' ({uri})")
 

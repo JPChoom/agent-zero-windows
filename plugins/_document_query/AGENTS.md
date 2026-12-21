@@ -24,6 +24,8 @@
 ## Work Guidance
 
 - Coordinate parser changes with timeout handling and fallback behavior.
+- File types come from `fetch.guess_mimetype`: the OS answer first, then a built-in table (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.rtf`, `.log`, `.yaml`...), because on a PC without Office Python knows no type for them and the file was refused as unsupported.
+- Parser order matters: LiteParse (needs LibreOffice for Office files), then the built-in `OfficeXmlParser` (zipped-XML text of docx/xlsx/pptx/odt, no dependencies, fast), then Unstructured (slow to load, timed out on a first call).
 - Keep prompt and skill guidance clear that image files, screenshots, scans, charts, photos, and diagrams should go to vision tools first when available; `document_query` image OCR is a text-focused fallback when vision is unavailable or cannot read the needed text.
 
 ## Verification

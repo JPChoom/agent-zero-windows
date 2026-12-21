@@ -5,6 +5,7 @@ from .pdf import PdfParser
 from .html import HtmlParser
 from .text import TextParser
 from .image import ImageParser
+from .office_xml import OfficeXmlParser
 from .unstructured import UnstructuredParser
 
 _PARSERS = [
@@ -13,6 +14,7 @@ _PARSERS = [
     HtmlParser(),
     TextParser(),
     ImageParser(),
+    OfficeXmlParser(),
     UnstructuredParser(),
 ]
 
