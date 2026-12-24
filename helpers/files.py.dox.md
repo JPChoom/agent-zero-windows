@@ -3,6 +3,7 @@
 ## Purpose
 
 - Own the `files.py` helper module.
+- Only a template's own `{{ include }}` lines are processed (`_mark_includes`): values filled into it may be text from a file, a page or a message, and must never pull a file in.
 - This module owns repository/user path helpers and file read/write/parsing primitives.
 - Keep this file-level DOX profile synchronized with `files.py` because this directory is intentionally flat.
 

@@ -3,6 +3,7 @@ from fnmatch import fnmatch
 import json
 import os
 import re
+import uuid
 import base64
 import shutil
 import tempfile
@@ -110,7 +111,7 @@ def parse_file(
         # obj = replace_placeholders_dict(obj, **variables)
         return obj
     else:
-        content = replace_placeholders_text(content, **variables)
+        content = replace_placeholders_text(_mark_includes(content), **variables)
         # Process include statements
         content = process_includes(
             # here we use kwargs, the plugin variables are not inherited
@@ -118,7 +119,7 @@ def parse_file(
             _directories,
             **kwargs,
         )
-        return content
+        return content.replace(_MARK, "")
 
 
 def _read_with_lock_retry(read_fn, attempts: int = 3, delay_seconds: float = 0.05):
@@ -156,6 +157,14 @@ def _read_with_lock_retry(read_fn, attempts: int = 3, delay_seconds: float = 0.0
 def read_prompt_file(
     _file: str, _directories: list[str] | None = None, _encoding="utf-8", **kwargs
 ):
+    return _render_prompt_file(_file, _directories, _encoding, **kwargs).replace(_MARK, "")
+
+
+def _render_prompt_file(
+    _file: str, _directories: list[str] | None = None, _encoding="utf-8", **kwargs
+):
+    """read_prompt_file with unresolved includes still marked, so that a template
+    that includes this one can resolve them with its own folders."""
     if _directories is None:
         _directories = []
 
@@ -183,7 +192,7 @@ def read_prompt_file(
     content = evaluate_text_conditions(content, **variables)
 
     # Replace placeholders with values from kwargs
-    content = replace_placeholders_text(content, **variables)
+    content = replace_placeholders_text(_mark_includes(content), **variables)
 
     # Process include statements (with source tracking for {{include original}})
     content = process_includes(
@@ -380,6 +389,19 @@ def replace_placeholders_dict(_content: dict, **kwargs):
     return replace_value(_content)
 
 
+# Values are filled in before includes are processed, and a value may be text
+# from a file, a page or a message: only the template's own include lines, set
+# apart beforehand, pull files in.
+_INCLUDE_OPEN = re.compile(r"{{(?=\s*include\b)")
+# unknown outside this process, so a value cannot carry the mark itself
+_MARK = f"\ue000{uuid.uuid4().hex}"
+_OWN_INCLUDE = _MARK + "{{"
+
+
+def _mark_includes(template: str) -> str:
+    return _INCLUDE_OPEN.sub(_OWN_INCLUDE, template)
+
+
 def process_includes(
     _content: str,
     _directories: list[str],
@@ -388,7 +410,7 @@ def process_includes(
     **kwargs,
 ):
     # {{include original}} — include same file from lower-priority directory
-    original_pattern = re.compile(r"{{\s*include\s+original\s*}}")
+    original_pattern = re.compile(_MARK + r"{{\s*include\s+original\s*}}")
 
     def replace_original(match):
         if not _source_file or not _source_dir:
@@ -397,21 +419,21 @@ def process_includes(
         if not remaining_dirs:
             return ""
         try:
-            return read_prompt_file(_source_file, remaining_dirs, **kwargs)
+            return _render_prompt_file(_source_file, remaining_dirs, **kwargs)
         except FileNotFoundError:
             return ""
 
     _content = re.sub(original_pattern, replace_original, _content)
 
     # {{ include 'path' }} — include a named file
-    include_pattern = re.compile(r"{{\s*include\s*['\"](.*?)['\"]\s*}}")
+    include_pattern = re.compile(_MARK + r"{{\s*include\s*['\"](.*?)['\"]\s*}}")
 
     def replace_include(match):
         include_path = match.group(1)
         if os.path.isabs(include_path):
             return match.group(0)
         try:
-            return read_prompt_file(include_path, _directories, **kwargs)
+            return _render_prompt_file(include_path, _directories, **kwargs)
         except FileNotFoundError:
             return match.group(0)
 
