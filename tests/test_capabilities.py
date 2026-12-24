@@ -318,6 +318,13 @@ _REALLY_DOES = [
     ("browser", {"action": "copy"}, "browser:clipboard"),
     ("browser", {"action": "clipboard", "operation": "paste"}, "browser:paste"),
     ("goal", {"action": "update", "status": "complete"}, "goal:complete"),
+    ("child_agent", {"name": "a", "message": "go", "repo": "C:/r"}, "coding_task:start"),
+    ("child_agent", {"action": "send", "name": "a", "message": "go", "repo": "C:/r"}, "coding_task"),
+    ("parallel", {"tool_calls": [{"tool_name": "child_agent", "tool_args": {"name": "a", "message": "go", "repo": "C:/r"}}]},
+     "coding_task:start"),
+    ("browser", {"action": "open", "url": "https://example.com"}, "browser:navigate"),
+    ("browser", {"method": "open", "url": "example.com"}, "browser:navigate"),
+    ("browser", {"action": "multi", "calls": [{"action": "open", "url": "https://example.com"}]}, "browser:navigate"),
 ]
 
 
@@ -451,3 +458,16 @@ def test_a_child_task_inside_a_parallel_batch_is_judged_the_same_way(scopes, mon
 
     assert policy.denial_for_call(parent, "parallel", batch("new")) == ""
     assert "child_agent:message" in policy.denial_for_call(parent, "parallel", batch("tests"))
+
+
+@pytest.mark.parametrize("denied,name,args", [
+    ("coding_task", "child_agent", {"name": "a", "message": "go"}),
+    ("coding_task", "child_agent", {"name": "a", "message": "go", "repo": "  "}),
+    ("coding_task", "child_agent", {"action": "result", "name": "a", "repo": "C:/r"}),
+    ("browser:navigate", "browser", {"action": "open"}),
+    ("browser:navigate", "browser", {"action": "open", "url": "about:blank"}),
+])
+def test_a_call_that_does_no_more_than_its_name_says_needs_no_more(scopes, denied, name, args):
+    scopes(deny=denied)
+    assert policy.denial_for_call(_agent(), name, args) == ""
+

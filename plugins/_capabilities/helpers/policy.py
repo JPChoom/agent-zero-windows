@@ -149,7 +149,11 @@ def _also(tool: str, action: str, args: dict) -> list[str]:
             return [f"{tool}:terminal"]
         if action in ("terminal", "python", "nodejs") and args.get("reset"):
             return [f"{tool}:reset"]
+    if tool == "child_agent" and action in ("start", "message") and str(args.get("repo") or "").strip():
+        return ["coding_task:start"]  # the child gets a git worktree made as `coding_task start` makes one
     if tool == "browser":
+        if action == "open" and str(args.get("url") or "").strip().lower() not in ("", "about:blank"):
+            return ["browser:navigate"]  # opens that page; with no address only the user's home page
         if action == "type_submit":
             return ["browser:type", "browser:submit"]
         if action in _CLIPBOARD:
