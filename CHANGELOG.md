@@ -2,6 +2,26 @@
 
 All notable changes to Agent Zero for Windows. Versions are git tags (`vX.Y`, or `vX.Y.Z` for patch releases).
 
+## v1.7.2
+
+A security release: update soon. Text from outside - a web page, a document, a skill or plugin you scanned, an MCP server - could run script in the web interface, pull your files into the conversation, or get round a safety check.
+
+### Security
+- **Outside text could run as script in the web interface.** Notifications (the agent writes these itself), skill, plugin and MCP scan reports, and tool argument names were inserted as live HTML, so script in them ran with your own access to the interface. All are now sanitised or escaped. Chat messages and readme views also drop `<style>` and `<form>` tags, so such text cannot restyle the page or pose as part of it.
+- **Text filled into a prompt could read your files.** `{{ include "..." }}` inside a file the agent read, a project's instructions or other filled-in text was expanded, so the named file - `usr/.env` with your API keys included - went into what the model reads. Only the prompt templates' own include lines count now. If the agent has read files or messages from sources you do not trust, consider changing your API keys.
+- **"Always allow" could allow much more than the command you saw.** `*`, `?`, `[` and line breaks in the command became wildcards in the saved rule. New rules match literally. **Rules you saved earlier keep their old reach**: if you used the button on such a command, check `usr/plugins/_permissions/config.json`.
+- **Capability limits could be got round** by typing into a terminal, leaving out or renaming a tool's action, spelling a tool's name differently, or going through child agents. Limits now follow what the tool will really do.
+- **A secret limited to certain sites could be sent elsewhere** by a command using an address like `http://allowed.com;@other.com/`.
+- **Protected files could be reached by another name.** Safety settings, passwords and memory files are now recognised through folder links and Windows short names too.
+- **A web page from another program on your PC could use your session.** Browsers share cookies between ports, and that was enough to pass the request-forgery check. The cookie now counts only for Agent Zero's own page.
+- **With the download allowlist on (off by default), one listed address excused the whole command**, including other blocked actions, your custom patterns and a second address.
+- **Some outside text arrived without its "untrusted" marking**: results of scheduled tasks, web, MCP and command results gathered by `parallel`, and text that already looked like the marking. The safety check now sees them for what they are.
+
+### Changed
+- A tool called with different capitals or by another spelling of its name is refused, and the model is told the right name.
+- With capability limits set, typed terminal input also needs the terminal permission, `reset: true` needs the reset one, and a call without an action counts as the tool's default action.
+- A rule saved by *Always allow* writes `*`, `?`, `[` and line breaks as `[*]`, `[?]`, `[[]` and `⏎`.
+
 ## v1.7.1
 
 Agent Zero can now drive a disposable Windows Sandbox, finds exact terms in its memory, reads scanned PDFs from the page image, and runs Python and Node.js on Windows. This release also closes a set of security holes, including one that let any program on your PC use a connected Codex account.
