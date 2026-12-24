@@ -227,3 +227,68 @@ def test_suggested_rule_round_trips_into_a_matching_rule():
 def test_tool_scoped_suggestion_covers_the_whole_tool():
     rule = r.Rule.parse(r.rule_for("desktop_control", {"action": "click"}, scope="tool"))
     assert rule.matches("desktop_control", "anything at all")
+
+
+# ------------------------------------------------------------------
+# "Always allow this" allows that call and nothing wider
+# ------------------------------------------------------------------
+
+def _saved(tool, args):
+    """The rules one click leaves behind, read the way the config keeps them."""
+    text = r.rule_for(tool, args, "exact")
+    stored = [line for line in r.Rule.parse(text).source.splitlines() if line.strip()]
+    assert len(stored) == 1, f"one click, one rule: {text!r}"
+    return r.Ruleset.from_config({"allow": "\n".join(stored)})
+
+
+def _allowed(rules, tool, args):
+    return r.decide(tool, args, "manual", rules).decision == "allow"
+
+
+@pytest.mark.parametrize("approved, other", [
+    ("Get-ChildItem *", "Get-ChildItem x; Some-OtherCommand"),
+    ("Remove-Item *.tmp", "Remove-Item C:/work/keep.txt, a.tmp"),
+    ("Get-Item file?.txt", "Get-Item file1.txt"),
+    ("$a[0]", "$a0"),
+])
+def test_wildcard_characters_in_an_approved_command_are_only_themselves(approved, other):
+    rules = _saved("code_execution_tool", {"code": approved})
+    assert _allowed(rules, "code_execution_tool", {"code": approved})
+    assert not _allowed(rules, "code_execution_tool", {"code": other})
+
+
+@pytest.mark.parametrize("approved", [
+    "$note = @'\ncode_execution_tool\n'@",
+    "Get-Date\n*\nGet-Date",
+    "Get-Date\r\ntext_editor",
+    "a\u2028code_execution_tool",
+])
+def test_a_command_of_several_lines_is_one_rule(approved):
+    rules = _saved("code_execution_tool", {"code": approved})
+    assert _allowed(rules, "code_execution_tool", {"code": approved})
+    assert not _allowed(rules, "code_execution_tool", {"code": "Some-OtherCommand"})
+    assert not _allowed(rules, "text_editor", {"action": "write", "path": "a"})
+
+
+def test_arguments_shown_whole_make_an_exact_rule_too():
+    args = {"items": ["a", "b"], "note": "x*"}
+    rules = _saved("stand_in.tool", args)
+    assert _allowed(rules, "stand_in.tool", args)
+    assert not _allowed(rules, "stand_in.tool", {"items": ["a", "b"], "note": "xyz"})
+
+
+def test_hand_written_patterns_still_work_across_lines():
+    rule = r.Rule.parse("code_execution_tool(git *)")
+    assert rule.matches("code_execution_tool", "git status\ngit log")
+    assert not rule.matches("code_execution_tool", "echo x\ngit log")
+
+
+def test_a_rule_of_several_lines_is_not_saved(monkeypatch):
+    from plugins._permissions.helpers import config as perm_config
+
+    saved = []
+    monkeypatch.setattr(perm_config, "_save", lambda updates, **kw: saved.append(updates))
+    with pytest.raises(r.RuleError):
+        perm_config.add_rule("allow", "code_execution_tool(a\ncode_execution_tool\nb)")
+    assert saved == []
+

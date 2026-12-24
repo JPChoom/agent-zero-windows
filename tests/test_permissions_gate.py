@@ -284,3 +284,57 @@ def test_every_approval_site_closes_its_card_when_cancelled():
                  "plugins/_safety_policy/extensions/webui/get_message_handler/approval-handler.js",
                  "plugins/_infection_check/extensions/webui/get_message_handler/clarification-handler.js"):
         assert '"cancelled"' in (root / path).read_text(encoding="utf-8"), path
+
+
+# ------------------------------------------------------------------
+# Protected files under another name
+# ------------------------------------------------------------------
+
+
+@pytest.fixture
+def _linked_workdir(tmp_path, monkeypatch):
+    """A working folder holding a safety plugin and a folder link to it."""
+    import subprocess
+
+    from plugins._text_editor.helpers import file_ops
+
+    target = tmp_path / "plugins" / "_safety_policy"
+    target.mkdir(parents=True)
+    (tmp_path / "plain").mkdir()
+    link = tmp_path / "notes"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
+    assert made.returncode == 0
+    monkeypatch.setattr(file_ops, "get_workdir_root", lambda: tmp_path)
+    monkeypatch.setattr(gate_mod, "get_config", lambda agent=None: _cfg("auto"))
+    return tmp_path
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["notes/policy.py", "notes\\policy.py"])
+async def test_a_protected_folder_is_refused_through_a_link(_linked_workdir, path):
+    with pytest.raises(RepairableException, match="plugins/_safety_policy"):
+        await _gate().execute(tool_name="text_editor", tool_args={"action": "write", "path": path})
+    await _gate().execute(tool_name="text_editor", tool_args={"action": "write", "path": "plain/a.txt"})
+
+
+@pytest.mark.asyncio
+async def test_a_working_folder_with_a_protected_word_in_its_name_stays_usable(tmp_path, monkeypatch):
+    from plugins._text_editor.helpers import file_ops
+
+    workdir = tmp_path / "security_audit_notes"
+    workdir.mkdir()
+    monkeypatch.setattr(file_ops, "get_workdir_root", lambda: workdir)
+    monkeypatch.setattr(gate_mod, "get_config", lambda agent=None: _cfg("auto"))
+    await _gate().execute(tool_name="text_editor", tool_args={"action": "write", "path": "a.txt"})
+
+
+@pytest.mark.asyncio
+async def test_a_protected_folder_is_refused_by_its_short_name(_linked_workdir):
+    if not (_linked_workdir / "plugins" / "_SAFET~1").exists():
+        pytest.skip("this volume makes no short names")
+    with pytest.raises(RepairableException, match="plugins/_safety_policy"):
+        await _gate().execute(
+            tool_name="text_editor",
+            tool_args={"action": "write", "path": "plugins/_SAFET~1/policy.py"},
+        )
+

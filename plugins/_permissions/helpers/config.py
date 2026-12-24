@@ -149,6 +149,10 @@ def add_rule(kind: str, rule_text: str) -> str:
     if kind not in ("deny", "ask", "allow"):
         raise ValueError(f"unknown rule list {kind!r}")
     parsed = rules.Rule.parse(rule_text)  # raises RuleError if malformed
+    # The list keeps one rule per line: a break would turn this into several
+    # rules, and a line holding only a tool's name allows that whole tool.
+    if len(parsed.source.splitlines()) > 1:
+        raise rules.RuleError("a rule is one line")
 
     current = plugins.get_plugin_config(
         "_permissions", project_name="", agent_profile=""

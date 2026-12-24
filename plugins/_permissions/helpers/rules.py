@@ -115,6 +115,20 @@ class RuleError(ValueError):
     """A rule string that cannot be parsed."""
 
 
+# Stands for a line break when matching. Rules are stored one per line, so a
+# rule for a command of several lines cannot hold a real break.
+_LINE_BREAK = "\u23ce"
+
+
+def _one_line(text: str) -> str:
+    return _LINE_BREAK.join(str(text).splitlines())
+
+
+def _literal(text: str) -> str:
+    """`text` as a pattern that matches only itself."""
+    return re.sub(r"([*?\[])", r"[\1]", text)
+
+
 @dataclass(frozen=True)
 class Rule:
     tool: str
@@ -140,7 +154,7 @@ class Rule:
             return True
         # Case-insensitive: commands and paths are typed by hand and a rule
         # that fails on capitalisation is a rule that quietly does nothing.
-        return fnmatch.fnmatch(target.lower(), self.pattern.strip().lower())
+        return fnmatch.fnmatch(_one_line(target).lower(), self.pattern.strip().lower())
 
 
 @dataclass
@@ -316,4 +330,5 @@ def rule_for(tool_name: str, tool_args: dict | None, scope: str = "exact") -> st
     target = target_text(tool_name, tool_args)
     if not target:
         return tool_name
-    return f"{tool_name}({target})"
+    # the command's own "*", "?" and "[" are not wildcards, and it stays one line
+    return f"{tool_name}({_literal(_one_line(target))})"

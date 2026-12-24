@@ -23,6 +23,7 @@ selector's mode (helpers/config.py channel_mode_caps).
 """
 
 import json
+import os
 
 from helpers.errors import RepairableException
 from helpers.extension import Extension
@@ -56,6 +57,34 @@ def _references_protected_target(tool_args) -> str:
     return ""
 
 
+# Tools that open the file named by their `path` argument.
+_FILE_TOOLS = ("text_editor", "office_artifact")
+
+
+def _opened_protected_target(tool_name: str, tool_args) -> str:
+    """The same check on the file a path opens. Folder links and Windows short
+    names (`_SAFET~1`) reach a protected file under a name the written call does
+    not show."""
+    path = str((tool_args or {}).get("path") or "").strip()
+    if tool_name not in _FILE_TOOLS or not path:
+        return ""
+    try:
+        from plugins._text_editor.helpers import file_ops
+
+        opened = file_ops.confine_to_workdir(path)
+        inside = os.path.relpath(opened, os.path.realpath(file_ops.get_workdir_root()))
+    except Exception:
+        return ""  # outside the allowed folders: the tool refuses it itself
+    full = opened.lower().replace("\\", "/")
+    # a bare word is looked for below the working folder only, so that a working
+    # folder that happens to carry it in its name stays usable
+    below = full if inside.startswith("..") else inside.lower().replace("\\", "/")
+    for marker in PROTECTED_MARKERS:
+        if marker in (full if "/" in marker else below):
+            return marker
+    return ""
+
+
 class PermissionGate(Extension):
     FAIL_LOUD = True  # deny, Plan mode and a Deny click are raised exceptions; isolating them would let the tool run
 
@@ -83,7 +112,9 @@ class PermissionGate(Extension):
         # the trail: refuse, in every mode, any tool call that references
         # the Bypass password file, the mode/password endpoints, or the
         # security audit log.
-        protected = _references_protected_target(tool_args)
+        protected = _references_protected_target(tool_args) or _opened_protected_target(
+            tool_name, tool_args
+        )
         if protected:
             message = (
                 f"[permissions] Refused: {tool_name} references {protected}, which "
