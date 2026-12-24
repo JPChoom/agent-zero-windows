@@ -530,7 +530,7 @@ function updateProgress(progress, active) {
   const progressBarEl = document.getElementById("progress-bar");
   if (progressBarEl) {
     setProgressBarShine(progressBarEl, active);
-    const html = msgs.convertIcons(progress);
+    const html = msgs.convertIcons(msgs.escapeHTML(String(progress ?? "")));
     if (progressBarEl.innerHTML != html) {
       progressBarEl.innerHTML = html;
     }

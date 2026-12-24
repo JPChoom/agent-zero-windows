@@ -1,5 +1,5 @@
 import { createStore } from "/js/AlpineStore.js";
-import { marked } from "/vendor/marked/marked.esm.js";
+import { renderSafeMarkdown } from "/js/safe-markdown.js";
 import sleep from "/js/sleep.js";
 import * as api from "/js/api.js";
 import { openModal } from "/js/modals.js";
@@ -112,7 +112,8 @@ const model = {
   preparingUpload: false,
 
   get renderedScanOutput() {
-    return this.scanOutput ? marked.parse(this.scanOutput, { breaks: true }) : "";
+    // the report quotes what was scanned, which is not to be trusted
+    return renderSafeMarkdown(this.scanOutput);
   },
 
   async init() {

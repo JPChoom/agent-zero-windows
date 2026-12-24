@@ -33,7 +33,7 @@
                              x-text="toast.title">
                         </div>
                         <div class="toast-message"
-                             x-html="toast.message">
+                             x-html="$store.notificationStore.safeHtml(toast.message)">
                         </div>
                         <!-- <div class="toast-timestamp"
                              x-text="$store.notificationStore.formatTimestamp(toast.timestamp)">

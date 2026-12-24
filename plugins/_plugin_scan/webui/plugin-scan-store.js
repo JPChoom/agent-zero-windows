@@ -1,4 +1,4 @@
-import { marked } from "/vendor/marked/marked.esm.js";
+import { renderSafeMarkdown } from "/js/safe-markdown.js";
 import { createStore } from "/js/AlpineStore.js";
 import * as api from "/js/api.js";
 import { openModal } from "/js/modals.js";
@@ -86,7 +86,8 @@ export const store = createStore("pluginScan", {
   scanCtxId: "",
 
   get renderedOutput() {
-    return this.output ? marked.parse(this.output, { breaks: true }) : "";
+    // the report quotes what was scanned, which is not to be trusted
+    return renderSafeMarkdown(this.output);
   },
 
   async init() {

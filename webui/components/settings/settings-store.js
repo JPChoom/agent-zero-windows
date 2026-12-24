@@ -570,9 +570,9 @@ const model = {
   },
 
   toPlainText(value) {
-    const container = document.createElement("div");
-    container.innerHTML = String(value || "");
-    return (container.textContent || container.innerText || "").trim();
+    // a parsed document loads nothing and runs nothing (a detached element would)
+    const parsed = new DOMParser().parseFromString(String(value || ""), "text/html");
+    return (parsed.body.textContent || "").trim();
   },
 
 

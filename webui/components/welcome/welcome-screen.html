@@ -36,7 +36,7 @@
                                     <div class="welcome-banner-content">
                                         <div class="welcome-banner-title" x-text="banner.title"></div>
                                         <div class="welcome-banner-html"
-                                             x-html="banner.html"
+                                             x-html="$store.welcomeStore.safeHtml(banner.html)"
                                              @click="$store.welcomeStore.handleBannerHtmlClick($event)"></div>
                                     </div>
                                     <button class="welcome-banner-cta"
@@ -161,7 +161,7 @@
                                 </div>
                             </header>
                             <div class="welcome-system-body"
-                                 x-html="$store.welcomeStore.systemResourceBanner?.html || ''"></div>
+                                 x-html="$store.welcomeStore.safeHtml($store.welcomeStore.systemResourceBanner?.html)"></div>
                         </article>
                     </section>
                 </main>

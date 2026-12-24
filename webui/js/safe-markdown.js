@@ -26,7 +26,8 @@ const GITHUB_REPO_ROUTE_PREFIXES = new Set([
 
 const DOMPURIFY_CONFIG = Object.freeze({
   USE_PROFILES: { html: true },
-  FORBID_TAGS: ["script", "iframe", "object", "embed", "svg", "math"],
+  // style and form: outside text must not restyle the page or pose as part of it
+  FORBID_TAGS: ["script", "iframe", "object", "embed", "svg", "math", "style", "form"],
 });
 
 const DATA_IMAGE_URL_PATTERN =

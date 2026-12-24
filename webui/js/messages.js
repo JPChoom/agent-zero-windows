@@ -1585,8 +1585,9 @@ function drawKvpsIncremental(container, kvps, latex) {
         th = row.insertCell(0);
         th.classList.add("kvps-key");
       }
-      const convertedKey = convertIcons(String(key), "");
-      if (convertedKey !== String(key)) {
+      const escapedKey = escapeHTML(String(key));
+      const convertedKey = convertIcons(escapedKey, "");
+      if (convertedKey !== escapedKey) {
         th.innerHTML = convertedKey;
       } else {
         th.textContent = convertToTitleCase(key);
@@ -1704,7 +1705,7 @@ function convertFilePaths(str) {
   return str.replace(/file:\/\//g, "/api/download_work_dir_file?path=");
 }
 
-function escapeHTML(str) {
+export function escapeHTML(str) {
   const escapeChars = {
     "&": "&amp;",
     "<": "&lt;",

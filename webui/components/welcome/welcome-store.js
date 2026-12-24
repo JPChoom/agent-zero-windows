@@ -5,8 +5,13 @@ import { store as projectsStore } from "/components/projects/projects-store.js";
 import { store as fileBrowserStore } from "/components/modals/file-browser/file-browser-store.js";
 import * as API from "/js/api.js";
 import { getCurrentUserISOString } from "/js/time-utils.js";
+import { sanitizeHtml } from "/js/safe-markdown.js";
 
 const model = {
+  safeHtml(html) {
+    return sanitizeHtml(String(html ?? ""));
+  },
+
   // State
   banners: [],
   bannersLoading: false,

@@ -2,6 +2,7 @@ import { createStore } from "/js/AlpineStore.js";
 import * as API from "/js/api.js";
 import { openModal } from "/js/modals.js";
 import { formatDateTime, getCurrentUserISOString } from "/js/time-utils.js";
+import { sanitizeHtml } from "/js/safe-markdown.js";
 
 export const NotificationType = {
   INFO: "info",
@@ -22,6 +23,11 @@ const maxNotifications = 100;
 const maxToasts = 5;
 
 const model = {
+  // notification text comes from tools, errors and the agent: never insert it as it is
+  safeHtml(html) {
+    return sanitizeHtml(String(html ?? ""));
+  },
+
   notifications: Array(),
   loading: false,
   lastNotificationVersion: 0,
