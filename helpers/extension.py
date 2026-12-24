@@ -408,6 +408,7 @@ def get_webui_extensions(
 # not active (plugin disabled), the gate is simply absent - an override still
 # never loads in its place.
 PROTECTED_GATES: dict[tuple[str, str], str] = {
+    ("tool_execute_before", "_00_tool_name"): "extensions/python/tool_execute_before",
     ("tool_execute_before", "_01_kill_switch"): "extensions/python/tool_execute_before",
     ("tool_execute_before", "_05_command_policy"): "plugins/_safety_policy/extensions/python/tool_execute_before",
     ("tool_execute_before", "_06_permissions"): "plugins/_permissions/extensions/python/tool_execute_before",

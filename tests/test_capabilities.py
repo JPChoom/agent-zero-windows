@@ -273,3 +273,181 @@ def test_the_settings_list_names_this_installs_tools():
     names = {item["tool"]: item["actions"] for item in policy.known_capabilities()}
     assert "text_editor" in names and "read" in names["text_editor"]
     assert "code_execution_tool" in names
+
+
+# -- the limit judges what the tool will really do ---------------------------------
+
+_SEARCH = [{"tool_name": "search_engine", "tool_args": {"query": "x"}}]
+
+# (tool, args, a capability the tool really exercises with them)
+_REALLY_DOES = [
+    # an extra argument the tool does not dispatch on
+    ("code_execution_tool", {"action": "output", "runtime": "terminal", "code": "dir"}, "code_execution_tool:terminal"),
+    ("code_execution_tool", {"method": "output", "runtime": " Python ", "code": "1"}, "code_execution_tool:python"),
+    ("code_execution_tool:output", {"runtime": "nodejs", "code": "1"}, "code_execution_tool:nodejs"),
+    ("code_execution_remote", {"action": "output", "runtime": "terminal", "code": "dir"}, "code_execution_remote:terminal"),
+    ("browser", {"runtime": "navigate", "browser_id": 1}, "browser:state"),
+    ("sandbox", {"runtime": "run"}, "sandbox:status"),
+    ("coding_task", {"runtime": "diff"}, "coding_task:list"),
+    ("skills_tool", {"runtime": "search", "method": "load"}, "skills_tool:load"),
+    # the tool's default when the argument is left out
+    ("browser", {}, "browser:state"),
+    ("child_agent", {"name": "a", "message": "go"}, "child_agent:start"),
+    ("skill_learn", {"name": "a"}, "skill_learn:draft"),
+    ("coding_gate", {"action": "anything-else"}, "coding_gate:check"),
+    ("parallel", {"tool_calls": _SEARCH}, "parallel:start"),
+    ("parallel", {"action": "await", "tool_calls": _SEARCH}, "parallel:start"),
+    ("parallel", {"tool_calls": _SEARCH, "job_ids": ["j1"]}, "parallel:await"),
+    # a method the agent loop never turned into an action (native tool calls)
+    ("child_agent", {"method": "status", "name": "a", "message": "go"}, "child_agent:start"),
+    ("browser", {"method": "navigate"}, "browser:state"),
+    # other spellings the tool accepts
+    ("browser", {"action": "Set-Checked"}, "browser:set_checked"),
+    ("browser", {"action": "multi", "calls": [{"action": "key-chord"}]}, "browser:key_chord"),
+    ("browser", {"action": "multi", "calls": [{"action": "multi", "calls": [{"action": "evaluate"}]}]}, "browser:evaluate"),
+    ("child_agent", {"action": "send", "name": "a"}, "child_agent:message"),
+    ("child_agent", {"action": "wait", "name": "a"}, "child_agent:result"),
+    ("office_artifact", {"action": "extract"}, "office_artifact:read"),
+    ("office_artifact", {"action": "update"}, "office_artifact:edit"),
+    # one call that does more than its name says
+    ("code_execution_tool", {"runtime": "input", "code": "dir"}, "code_execution_tool:terminal"),
+    ("code_execution_remote", {"runtime": "input", "keyboard": "dir"}, "code_execution_remote:terminal"),
+    ("code_execution_tool", {"runtime": "python", "reset": True, "code": "1"}, "code_execution_tool:reset"),
+    ("input", {"keyboard": "dir"}, "code_execution_tool:terminal"),
+    ("browser", {"action": "type_submit", "ref": 1}, "browser:submit"),
+    ("browser", {"action": "copy"}, "browser:clipboard"),
+    ("browser", {"action": "clipboard", "operation": "paste"}, "browser:paste"),
+    ("goal", {"action": "update", "status": "complete"}, "goal:complete"),
+]
+
+
+@pytest.mark.parametrize("name,args,capability", _REALLY_DOES)
+def test_a_deny_rule_covers_what_the_tool_really_does(scopes, name, args, capability):
+    scopes(deny=capability)
+    assert policy.denial_for_call(_agent(), name, args)
+
+
+@pytest.mark.parametrize("allow,name,args", [
+    ("code_execution_tool:output", "code_execution_tool",
+     {"action": "output", "runtime": "terminal", "code": "dir"}),
+    ("code_execution_tool:output", "code_execution_tool", {"method": "output", "runtime": "python", "code": "1"}),
+    ("code_execution_tool:input", "code_execution_tool", {"runtime": "input", "code": "dir"}),
+    ("input", "input", {"keyboard": "dir"}),
+    ("code_execution_remote:output", "code_execution_remote",
+     {"action": "output", "runtime": "terminal", "code": "dir"}),
+    ("browser:navigate\nbrowser:multi", "browser", {"method": "navigate"}),
+    ("browser:navigate", "browser", {"runtime": "navigate"}),
+    ("child_agent:status", "child_agent", {"method": "status", "name": "a", "message": "go"}),
+    ("parallel:await\nsearch_engine", "parallel", {"action": "await", "tool_calls": _SEARCH}),
+])
+def test_an_allow_list_does_not_let_a_call_pass_as_something_else(scopes, allow, name, args):
+    scopes(allow=allow)
+    assert policy.denial_for_call(_agent(), name, args)
+
+
+@pytest.mark.parametrize("allow,name,args", [
+    ("code_execution_tool:output", "code_execution_tool", {"action": "terminal", "runtime": "output"}),
+    ("text_editor:read", "text_editor", {"action": "read", "method": "write", "runtime": "patch"}),
+    ("parallel:start\nsearch_engine", "parallel", {"tool_calls": _SEARCH}),
+    ("browser:navigate", "browser", {"action": "navigate", "method": "evaluate"}),
+])
+def test_an_extra_argument_does_not_change_the_capability(scopes, allow, name, args):
+    scopes(allow=allow)
+    assert policy.denial_for_call(_agent(), name, args) == ""
+
+
+@pytest.mark.parametrize("pattern,args", [
+    ("child_agent:send", {"action": "message"}),
+    ("child_agent:list", {"action": "status"}),
+    ("browser:set-checked", {"action": "set_checked"}),
+    ("browser:setactive", {"action": "focus"}),
+])
+def test_a_rule_written_with_another_spelling_still_holds(scopes, pattern, args):
+    scopes(deny=pattern)
+    assert policy.denial_for_call(_agent(), pattern.split(":")[0], args)
+
+
+def test_denying_code_execution_also_refuses_and_hides_the_input_tool(scopes):
+    scopes(deny="code_execution_tool")
+    assert policy.denial_for_call(_agent(), "input", {"keyboard": "dir"})
+    assert policy.tool_hidden(_agent(), "input")
+
+
+def test_the_code_tool_and_the_limit_read_the_same_argument(scopes, monkeypatch):
+    from plugins._code_execution.tools import code_execution_tool as module
+
+    ran = []
+
+    async def terminal(self, cfg, command, session=0, reset=False):
+        ran.append(command)
+        return "done"
+
+    async def nothing():
+        pass
+
+    monkeypatch.setattr(module, "_get_config", lambda agent: {})
+    monkeypatch.setattr(module.kill_switch, "is_tripped", lambda: False)
+    monkeypatch.setattr(module.CodeExecution, "execute_terminal_command", terminal)
+    args = {"action": "output", "runtime": "terminal", "code": "dir"}
+    agent = SimpleNamespace(handle_intervention=nothing)
+    tool = module.CodeExecution(agent, "code_execution_tool", None, args, "", None)
+    asyncio.run(tool.execute(**args))
+    assert ran == ["dir"]
+    assert policy.capability_id("code_execution_tool", args) == "code_execution_tool:terminal"
+
+
+# -- child agents: what `send()` will do decides, not the word the call uses --------
+
+def _parent_of(monkeypatch, *children):
+    """An agent whose chat has these child agents."""
+    from helpers import child_agents
+
+    registry = {name: f"id-{name}" for name in children}
+    monkeypatch.setattr(child_agents, "_get_context", lambda context_id: SimpleNamespace(id=context_id))
+    agent = _agent()
+    agent.context = SimpleNamespace(
+        data={}, get_data=lambda key, *a: registry if key == child_agents.CHILDREN_KEY else None)
+    return agent
+
+
+@pytest.mark.parametrize("word", ["start", "message", "send", ""])
+def test_denying_start_stops_a_new_child_whatever_the_call_says(scopes, monkeypatch, word):
+    scopes(deny="child_agent:start")
+    parent = _parent_of(monkeypatch, "tests")
+    args = {"name": "New One", "message": "go", **({"action": word} if word else {})}
+    assert "child_agent:start is not allowed" in policy.denial_for_call(parent, "child_agent", args)
+    # the child that exists can still be given work
+    assert policy.denial_for_call(parent, "child_agent", {**args, "name": "tests"}) == ""
+
+
+@pytest.mark.parametrize("word", ["start", "message", "send", ""])
+def test_denying_message_stops_a_new_task_for_a_child_whatever_the_call_says(scopes, monkeypatch, word):
+    scopes(deny="child_agent:message")
+    parent = _parent_of(monkeypatch, "tests")
+    args = {"name": "tests", "message": "go", **({"action": word} if word else {})}
+    assert "child_agent:message is not allowed" in policy.denial_for_call(parent, "child_agent", args)
+    assert policy.denial_for_call(parent, "child_agent", {**args, "name": "new"}) == ""
+
+
+def test_an_allow_list_for_starting_does_not_allow_follow_ups(scopes, monkeypatch):
+    scopes(allow="child_agent:start")
+    parent = _parent_of(monkeypatch, "tests")
+    assert policy.denial_for_call(parent, "child_agent", {"name": "new", "message": "go"}) == ""
+    assert policy.denial_for_call(parent, "child_agent", {"name": "tests", "message": "go"})
+
+
+@pytest.mark.parametrize("denied", ["child_agent:start", "child_agent:message"])
+def test_when_the_chats_children_cannot_be_read_both_are_needed(scopes, denied):
+    scopes(deny=denied)  # _agent() has no chat context
+    assert policy.denial_for_call(_agent(), "child_agent", {"name": "tests", "message": "go"})
+
+
+def test_a_child_task_inside_a_parallel_batch_is_judged_the_same_way(scopes, monkeypatch):
+    scopes(deny="child_agent:message")
+    parent = _parent_of(monkeypatch, "tests")
+
+    def batch(name):
+        return {"tool_calls": [{"tool_name": "child_agent", "tool_args": {"name": name, "message": "go"}}]}
+
+    assert policy.denial_for_call(parent, "parallel", batch("new")) == ""
+    assert "child_agent:message" in policy.denial_for_call(parent, "parallel", batch("tests"))

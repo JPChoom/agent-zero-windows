@@ -5,9 +5,10 @@ capability policy says what an agent may do in the first place: a research
 profile can be limited to reading, whatever mode its chat is in.
 
 A capability is `tool` or `tool:action`: `text_editor:write`,
-`code_execution_tool:terminal`, `browser:navigate`. The action comes from the
-tool name (`text_editor:read`) or the call's `action`, `method` or `runtime`
-argument. MCP tools are their own names.
+`code_execution_tool:terminal`, `browser:navigate`. It names what the tool will
+really do, so the action is read the way the tool reads it (`_DISPATCH`): from
+the one argument it dispatches on, with its default and its other spellings.
+MCP tools are their own names.
 
 Each scope can set `allow` and `deny` glob patterns: global, project, agent
 profile, and project + profile. A call must pass every scope that sets a
@@ -35,16 +36,133 @@ CONTEXT_SCOPES_KEY = "capability_scopes"  # no leading _: saved with a child age
 ALWAYS_ALLOWED = {"response"}
 
 
-def capability_id(tool_name: str, tool_args: dict | None = None) -> str:
-    name = str(tool_name or "").strip().lower()
-    tool, _, action = name.partition(":")
-    if not action and isinstance(tool_args, dict):
-        for key in ("action", "method", "runtime"):
-            value = tool_args.get(key)
-            if isinstance(value, str) and value.strip():
-                action = value.strip().lower()
-                break
+# How a built-in tool picks what it does, mirrored from the tool's own code:
+# tool: (the argument it dispatches on, the action when that is left out, whether
+# it reads "-" as "_"). Keep it in step with the tool. A tool not listed (and not
+# handled by name in _action) takes `action`, `method` or `runtime`.
+_DISPATCH: dict[str, tuple[str, str, bool]] = {
+    "browser": ("action", "state", True),
+    "child_agent": ("action", "start", False),
+    "code_execution_remote": ("runtime", "", False),
+    "code_execution_tool": ("runtime", "", False),
+    "coding_gate": ("action", "check", False),
+    "coding_task": ("action", "list", False),
+    "computer_use": ("action", "", False),
+    "computer_use_remote": ("action", "", False),
+    "desktop_control": ("action", "", False),
+    "goal": ("action", "get", False),
+    "office_artifact": ("action", "status", True),
+    "sandbox": ("action", "status", False),
+    "scheduler": ("action", "", True),
+    "skill_learn": ("action", "draft", False),
+    "text_editor": ("action", "", True),
+    "text_editor_remote": ("action", "", True),
+    "vm": ("action", "list", False),
+    "windows_info": ("action", "", True),
+    "windows_setting": ("action", "list", False),
+}
+# Actions a tool accepts under more than one name: the first is the capability,
+# and a rule written with any of them applies.
+_ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "browser": (("set_active", "setactive", "activate", "focus"),
+                ("type_submit", "typesubmit"), ("key_chord", "keychord")),
+    "child_agent": (("message", "send"), ("result", "wait"), ("status", "list")),
+    "coding_task": (("list", "status"),),
+    "goal": (("get", "show", "status"), ("create", "set")),
+    "office_artifact": (("read", "extract"), ("edit", "update", "patch")),
+    "parallel": (("await", "wait"),),
+}
+_CLIPBOARD = ("copy", "cut", "paste")
+
+
+def _join(tool: str, action: str) -> str:
+    for group in _ALIASES.get(tool, ()):
+        if action in group:
+            action = group[0]
     return f"{tool}:{action}" if action else tool
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _parallel_actions(args: dict) -> list[str]:
+    """What a `parallel` call does: it has no single dispatch argument."""
+    from helpers import parallel_tools
+
+    action = _text(args.get("action"))
+    if action == "cancel":
+        return [action]
+    found = []
+    if parallel_tools.extract_tool_calls(args) is not None:
+        found.append("start")  # whatever `action` says, calls given are started
+    if args.get("job_ids") not in (None, "", []):
+        found.append("await")
+    return found or [action]
+
+
+def _action(tool: str, args: dict) -> str:
+    """The action `tool` takes for exactly these arguments ("" when none)."""
+    if tool == "parallel":
+        return _parallel_actions(args)[0]
+    if tool == "skills_tool":
+        return _text(args.get("action") or args.get("method") or "list").replace("-", "_")
+    if tool in _DISPATCH:
+        key, default, dashes = _DISPATCH[tool]
+        action = _text(args.get(key) or default)
+        if dashes:
+            action = action.replace("-", "_")
+        if tool == "coding_gate" and action != "status":
+            return "check"
+        return action
+    for key in ("action", "method", "runtime"):
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    return ""
+
+
+def _parts(tool_name: str, tool_args: dict | None) -> tuple[str, dict]:
+    """The tool and its arguments as the agent loop hands them over: a
+    `tool:action` name and a `method` argument both stand in for `action`
+    (helpers/extract_tools.normalize_tool_request)."""
+    tool, _, suffix = str(tool_name or "").strip().lower().partition(":")
+    args = dict(tool_args) if isinstance(tool_args, dict) else {}
+    if suffix:
+        args.setdefault("action", suffix)
+    if "action" not in args and isinstance(args.get("method"), str) and args["method"]:
+        args["action"] = args["method"]
+    return tool, args
+
+
+def capability_id(tool_name: str, tool_args: dict | None = None) -> str:
+    tool, args = _parts(tool_name, tool_args)
+    return _join(tool, _action(tool, args))
+
+
+def _also(tool: str, action: str, args: dict) -> list[str]:
+    """What else a call does, beyond what its action says."""
+    if tool == "input":  # types into the code_execution_tool shell
+        return ["code_execution_tool:terminal"]
+    if tool in ("code_execution_tool", "code_execution_remote"):
+        if action == "input":  # at an idle prompt, what is typed runs
+            return [f"{tool}:terminal"]
+        if action in ("terminal", "python", "nodejs") and args.get("reset"):
+            return [f"{tool}:reset"]
+    if tool == "browser":
+        if action == "type_submit":
+            return ["browser:type", "browser:submit"]
+        if action in _CLIPBOARD:
+            return ["browser:clipboard"]
+        if action == "clipboard":
+            what = _text(args.get("clipboard_action") or args.get("operation") or args.get("event_type"))
+            if what in _CLIPBOARD:
+                return [f"browser:{what}"]
+    if tool == "goal" and action == "update" and _text(args.get("status")) in ("complete", "blocked"):
+        return [f"goal:{_text(args.get('status'))}"]
+    if tool == "parallel":
+        return [f"parallel:{name}" for name in _parallel_actions(args)[1:]]
+    return []
 
 
 def _patterns(value: Any) -> list[str]:
@@ -57,11 +175,26 @@ def _patterns(value: Any) -> list[str]:
     return [item.strip().lower() for item in items if item.strip() and not item.strip().startswith("#")]
 
 
+def _spellings(capability: str) -> list[str]:
+    """The names a rule may use for this capability: an action's aliases, and
+    "-" for "_" where the tool reads them alike."""
+    tool, _, action = capability.partition(":")
+    names = [action]
+    for group in _ALIASES.get(tool, ()):
+        if action in group:
+            names = list(group)
+    if tool == "skills_tool" or _DISPATCH.get(tool, ("", "", False))[2]:
+        names += [name.replace("_", "-") for name in names if "_" in name]
+    return [f"{tool}:{name}" for name in names]
+
+
 def _matches(capability: str, pattern: str) -> bool:
     tool = capability.split(":", 1)[0]
     if ":" not in pattern:
         return fnmatch.fnmatchcase(tool, pattern)  # a bare tool name covers all its actions
-    return fnmatch.fnmatchcase(capability, pattern)
+    if ":" not in capability:
+        return fnmatch.fnmatchcase(capability, pattern)
+    return any(fnmatch.fnmatchcase(name, pattern) for name in _spellings(capability))
 
 
 def _layer_allows(layer: dict, capability: str, channel: str = "") -> bool:
@@ -211,16 +344,42 @@ def is_allowed(agent, capability: str) -> bool:
     return all(_layer_allows(layer, capability, channel) for layer in _all_layers(agent))
 
 
-def calls_of(tool_name: str, tool_args: dict | None) -> list[str]:
-    """The capability of a call and of every call it bundles: a browser
-    `multi` call's steps, a `parallel` call's tool calls."""
-    found = [capability_id(tool_name, tool_args)]
-    args = tool_args if isinstance(tool_args, dict) else {}
-    tool = str(tool_name or "").split(":", 1)[0].lower()
-    if tool == "browser" and found[0] == "browser:multi":
-        for step in args.get("calls") or []:
-            if isinstance(step, dict):
-                found.append(capability_id("browser", step))
+_CHILD_TASK = ("child_agent:start", "child_agent:message")
+
+
+def _child_task(agent, args: dict, stated: str) -> list[str]:
+    """`start`, `message` and `send` are one call in the tool
+    (helpers/child_agents.send): it starts the child when this chat has none by
+    that name, and gives it a task otherwise. That decides the capability."""
+    try:
+        from helpers import child_agents
+
+        name = child_agents.normalize_name(args.get("name"))
+    except ValueError:
+        return [stated]  # the tool refuses the call
+    try:
+        return [_CHILD_TASK[child_agents.find(agent.context, name) is not None]]
+    except Exception:
+        return list(_CHILD_TASK)  # the chat's children cannot be read: need both
+
+
+def calls_of(tool_name: str, tool_args: dict | None, agent=None) -> list[str]:
+    """Every capability a call exercises: its own, what it does besides, and
+    those of the calls it bundles (a browser `multi` call's steps, a `parallel`
+    call's tool calls)."""
+    tool, args = _parts(tool_name, tool_args)
+    primary = capability_id(tool_name, tool_args)
+    found = [primary, *_also(tool, primary.partition(":")[2], args)]
+    # A native tool call reaches the tool without _parts' stand-ins (a `method`
+    # it never reads): what it would do then must be allowed as well.
+    if isinstance(tool_args, dict) and ":" not in str(tool_name) and "action" not in tool_args:
+        literal = _join(tool, _action(tool, tool_args))
+        found += [literal, *_also(tool, literal.partition(":")[2], tool_args)]
+    if tool == "child_agent":
+        found = [real for item in found
+                 for real in (_child_task(agent, args, item) if item in _CHILD_TASK else [item])]
+    if tool == "browser" and primary == "browser:multi":
+        found += _steps_of(args.get("calls"))
     if tool == "parallel":
         try:
             from helpers import parallel_tools
@@ -228,9 +387,24 @@ def calls_of(tool_name: str, tool_args: dict | None) -> list[str]:
             raw = parallel_tools.extract_tool_calls(args)
             if raw is not None:
                 for call in parallel_tools.normalize_parallel_tool_calls(raw):
-                    found += calls_of(call.tool_name, call.tool_args)
+                    found += calls_of(call.tool_name, call.tool_args, agent)
         except Exception:
             pass  # a malformed batch fails in the tool itself
+    return list(dict.fromkeys(found))
+
+
+def _steps_of(steps: Any) -> list[str]:
+    """The capabilities of a browser `multi` call's steps. A step is read by its
+    `action` alone, with no default (helpers/runtime._dispatch_call); a `method`
+    with no action is checked too, never instead."""
+    found: list[str] = []
+    for step in steps if isinstance(steps, list) else []:
+        if not isinstance(step, dict):
+            continue
+        action = _text(step.get("action")).replace("-", "_")
+        capability = _join("browser", action or _text(step.get("method")).replace("-", "_"))
+        found += [capability, *_also("browser", capability.partition(":")[2], step)]
+        found += _steps_of(step.get("calls"))  # the connector runtime passes nested calls on
     return found
 
 
@@ -240,7 +414,7 @@ def worker_scopes(agent) -> list[list[str]]:
 
 
 def denial_for_call(agent, tool_name: str, tool_args: dict | None) -> str:
-    for capability in calls_of(tool_name, tool_args):
+    for capability in calls_of(tool_name, tool_args, agent):
         reason = denial(agent, capability)
         if reason:
             return reason
@@ -262,6 +436,8 @@ def tool_hidden(agent, tool: str) -> bool:
     tool = str(tool or "").strip().lower()
     if tool in ALWAYS_ALLOWED:
         return False
+    if tool == "input" and not is_allowed(agent, "code_execution_tool:terminal"):
+        return True  # `input` cannot do anything without the terminal
     if is_allowed(agent, tool):
         return False
     # The bare tool is refused, but a specific action may still be allowed.
@@ -295,7 +471,7 @@ def restrictions(agent) -> list[str]:
 # Actions users can write after a tool name, for the list in Settings.
 KNOWN_ACTIONS = {
     "text_editor": ["read", "write", "patch"],
-    "code_execution_tool": ["terminal", "python", "nodejs", "output", "reset"],
+    "code_execution_tool": ["terminal", "python", "nodejs", "input", "output", "reset"],
     "browser": ["open", "navigate", "content", "click", "type", "submit", "evaluate", "multi", "screenshot", "close"],
     "parallel": ["start", "await", "cancel"],
     "child_agent": ["start", "message", "result", "status", "stop", "forget"],
