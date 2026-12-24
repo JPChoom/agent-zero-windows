@@ -109,6 +109,11 @@ normal deny/approve treatment, and a command whose URL can't be
 extracted at all (built from a variable, indirection) also falls back
 to the normal tier rather than being silently allowed.
 
+The allowance covers one download: the command names one downloader and
+every URL in it is listed. It excuses nothing else, so the other
+categories and the custom patterns still judge the whole command. A
+second address written without `http://` is not recognised.
+
 **This is advisory, command-text-level matching - not OS network
 enforcement.** The host is read out of the literal command text with a
 generic `https?://...` regex, the same "not a real parser" limitation as

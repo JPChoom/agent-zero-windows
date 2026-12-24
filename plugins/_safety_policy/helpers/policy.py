@@ -136,6 +136,34 @@ def extract_network_destination(text: str) -> str:
     return host.lower()
 
 
+_QUOTED_URL = re.compile(r"""(["'])(https?://[^"'\r\n]*)\1""", re.IGNORECASE)
+
+
+def _fetches_only_listed(text: str, allowlist) -> bool:
+    """One downloader, and every URL it could fetch is on the list. The list is
+    what lets a download through unasked, so one listed address must not do it
+    for a second command or a second address. (An address written without
+    http:// is not recognised.)"""
+    urls = [m.group(2) for m in _QUOTED_URL.finditer(text)]
+    rest = _QUOTED_URL.sub(" ", text)
+    urls += _URL_PATTERN.findall(rest)
+    rest = _URL_PATTERN.sub(" ", rest)
+    downloaders = sum(
+        len(re.findall(pattern, rest, re.IGNORECASE)) for pattern in _DENY_CATEGORIES["downloader"]
+    )
+    if downloaders != 1 or not urls:
+        return False
+    for url in urls:
+        try:
+            host = urlparse(url).hostname or ""
+        except ValueError:
+            return False
+        # some clients read a backslash as the end of the host, urlparse does not
+        if "\\" in url or not is_allowed_network_destination(host, allowlist):
+            return False
+    return True
+
+
 def is_allowed_network_destination(host: str, allowlist) -> bool:
     """True if `host` is exactly an allowlisted entry, or a subdomain of
     one (api.github.com counts for an allowlisted github.com - the
@@ -190,16 +218,20 @@ def _match_builtin_categories(
         enable_network_allowlist=enable_network_allowlist,
         network_allowlist=network_allowlist,
     )
-    if decision.category or not decision.allowed:
+    if not decision.allowed:
         return decision
     normalized = normalize_text(text)
     if normalized == text:
         return decision
-    return _match_builtin_categories_in(
+    # a category here means a listed download: judged on the text as written
+    listed = bool(decision.category)
+    again = _match_builtin_categories_in(
         normalized, approval_categories,
         enable_network_allowlist=enable_network_allowlist,
         network_allowlist=network_allowlist,
+        downloader_listed=listed,
     )
+    return decision if listed and again.allowed else again
 
 
 def _match_builtin_categories_in(
@@ -208,8 +240,12 @@ def _match_builtin_categories_in(
     *,
     enable_network_allowlist: bool = False,
     network_allowlist=None,
+    downloader_listed: bool = False,
 ) -> PolicyDecision:
+    listed = None
     for category, patterns in _DENY_CATEGORIES.items():
+        if category == "downloader" and downloader_listed:
+            continue
         for pattern in patterns:
             match = re.search(pattern, text, re.IGNORECASE)
             if match:
@@ -217,7 +253,11 @@ def _match_builtin_categories_in(
                     destination = extract_network_destination(text)
                     if destination:
                         dest_allowed = is_allowed_network_destination(destination, network_allowlist)
-                        if enable_network_allowlist and dest_allowed:
+                        if (
+                            enable_network_allowlist
+                            and dest_allowed
+                            and _fetches_only_listed(text, network_allowlist)
+                        ):
                             # A command-text heuristic, not real network
                             # enforcement (see extract_network_destination's
                             # docstring) - but a fetch to a well-known
@@ -227,12 +267,13 @@ def _match_builtin_categories_in(
                             # invocation needing a deny/approve decision
                             # regardless of where it points, is the actual
                             # point of having a configurable allowlist here.
-                            return PolicyDecision(
+                            listed = PolicyDecision(
                                 allowed=True,
                                 category=category,
                                 network_destination=destination,
                                 network_destination_allowed=True,
                             )
+                            break
                         tier = "approve" if category in approval_categories else "deny"
                         return PolicyDecision(
                             allowed=False,
@@ -252,7 +293,7 @@ def _match_builtin_categories_in(
                     matched_text=match.group(0),
                     tier=tier,
                 )
-    return PolicyDecision(allowed=True)
+    return listed or PolicyDecision(allowed=True)
 
 
 def _match_custom_patterns(text: str, custom_patterns: list[str] | None) -> PolicyDecision:
@@ -313,10 +354,11 @@ def classify_command(
     # allowed=True - that decision (and its network_destination info)
     # must still be returned, not discarded in favor of a fresh
     # "nothing matched" custom-pattern check.
-    if decision.category or not decision.allowed:
+    if not decision.allowed:
         return decision
 
-    return _match_custom_patterns(text, custom_patterns)
+    custom = _match_custom_patterns(text, custom_patterns)
+    return decision if decision.category and custom.allowed else custom
 
 
 # Names of shell-out functions Python/Node.js code uses to run an external
@@ -385,6 +427,7 @@ def classify_source_code(
         _APPROVAL_TIER_DEFAULT_CATEGORIES if approval_categories is None else approval_categories
     )
 
+    listed = None
     for call_match in _SHELLOUT_CALL_PATTERN.finditer(text):
         decision = _match_builtin_categories(
             call_match.group(1), categories,
@@ -395,8 +438,10 @@ def classify_source_code(
         # match that became allowed=True via the network-allowlist
         # auto-allow still needs to be returned, not treated the same as
         # "this call site matched nothing, keep scanning."
-        if decision.category or not decision.allowed:
+        if not decision.allowed:
             return decision
+        if decision.category:
+            listed = listed or decision
 
     # Logon-autorun paths are specific enough to look for anywhere in the
     # source: Python's winreg and Node's registry modules never pass a shell.
@@ -424,7 +469,7 @@ def classify_source_code(
     if http_decision is not None:
         return http_decision
 
-    return custom_decision
+    return listed or custom_decision
 
 
 _PERSISTENCE_PATH_PATTERNS = tuple(
