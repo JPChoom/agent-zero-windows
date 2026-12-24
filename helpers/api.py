@@ -196,6 +196,17 @@ def requires_auth(f):
     return decorated
 
 
+def _from_another_page() -> bool:
+    """Cookies are shared by all the ports of a host, so a page another local
+    program serves sends ours along. The browser says where a request comes
+    from; only our own page may rely on the cookie."""
+    site = request.headers.get("Sec-Fetch-Site")
+    if site:
+        return site not in ("same-origin", "none")
+    origin = request.headers.get("Origin")
+    return bool(origin) and urlsplit(origin).netloc.lower() != request.host.lower()
+
+
 def csrf_protect(f):
     @wraps(f)
     async def decorated(*args, **kwargs):
@@ -206,7 +217,7 @@ def csrf_protect(f):
         token = session.get("csrf_token")
         header = request.headers.get("X-CSRF-Token")
         cookie = request.cookies.get("csrf_token_" + runtime.get_runtime_id())
-        sent = header or cookie
+        sent = header or (None if _from_another_page() else cookie)
         if not token or not sent or not constant_time_equals(token, sent):
             return Response("CSRF token missing or invalid", 403)
         return await f(*args, **kwargs)

@@ -4,6 +4,7 @@
 
 - Own the `api.py` helper module.
 - This module defines API handler registration, request security gates, CSRF checks, and watchdog registration.
+- The CSRF cookie counts only for a request from the app's own page (`Sec-Fetch-Site`, else `Origin` against the host): cookies are shared across a host's ports. The `X-CSRF-Token` header works from anywhere, as browsers do not let another page set it.
 - Keep this file-level DOX profile synchronized with `api.py` because this directory is intentionally flat.
 
 ## Ownership

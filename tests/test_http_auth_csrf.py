@@ -205,3 +205,38 @@ def test_is_safe_next_url_rejects_backslash_open_redirects() -> None:
 
     # Sanity: a legitimate relative path still passes
     assert is_safe_next_url("/plugins/a0_voqualizer/webui/voqualizer.html") is True
+
+
+@pytest.mark.parametrize(
+    "headers, status",
+    [
+        ({"Origin": "http://localhost"}, 200),
+        ({"Sec-Fetch-Site": "same-origin"}, 200),
+        ({"Sec-Fetch-Site": "none"}, 200),
+        # a proxy that rewrites the host: the browser's own word decides
+        ({"Sec-Fetch-Site": "same-origin", "Origin": "https://proxy.example"}, 200),
+        ({"Origin": "http://localhost:9999"}, 403),
+        ({"Origin": "null"}, 403),
+        ({"Sec-Fetch-Site": "same-site"}, 403),
+        ({"Sec-Fetch-Site": "cross-site"}, 403),
+    ],
+)
+def test_http_csrf_cookie_counts_only_for_our_own_page(monkeypatch, headers, status) -> None:
+    """Cookies are shared by all the ports of a host: a page served by another
+    local program sends ours along."""
+    from run_ui import csrf_protect, requires_auth
+
+    monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: "hash")
+
+    app = _make_app()
+
+    @app.post("/secure")
+    @requires_auth
+    @csrf_protect
+    async def secure():
+        return Response("ok", status=200)
+
+    client = app.test_client()
+    _set_session(client, authentication="hash", csrf_token="csrf-5")
+    _set_csrf_cookie(client, "csrf-5")
+    assert client.post("/secure", headers=headers).status_code == status
