@@ -21,7 +21,52 @@ from helpers.errors import RepairableException
 from helpers.extension import Extension
 from helpers.secrets import ALIAS_PATTERN, get_secrets_manager
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>|&;)]+", re.IGNORECASE)
+_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
+# where a command ends an address
+_ENDS = "/?#\"'<>|&;)`"
+
+
+def _cut(run: str) -> str:
+    end = next((i for i, c in enumerate(run) if c.isspace() or c in _ENDS), len(run))
+    return run[:end]
+
+
+def _host_of(place: str) -> str:
+    """The host of the part of an address before its path."""
+    # programs do not agree on what a backslash or a placeholder in here means
+    if any(c in place for c in "\\§${%"):
+        return "an unclear address"
+    try:
+        return (urlparse("http://" + place).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return "an unclear address"
+
+
+def _as_one_string(before: str, rest: str) -> str:
+    """How far an address can reach when it is handed on whole: inside quotes
+    until they close, then up to where a command ends an argument. `before` is
+    the text in front of the scheme."""
+    lead = before.rstrip()
+    quote = lead[-1] if lead and lead[-1] in "\"'" else ""
+    if quote and len(lead) != len(before) and lead.count(quote) % 2 == 0:
+        quote = ""  # that one closed an earlier string
+    # an argument that is nothing but the address has no quotes and ends nowhere
+    closed = not quote and bool(lead)
+    escaped = False
+    i = 0
+    while i < len(rest):
+        c = rest[i]
+        if c in "/?#" or (closed and not escaped and (c.isspace() or c in ";|&)}<>,")):
+            return rest[:i]
+        if c == quote and not escaped:
+            # doubled, a quote stands for itself
+            if rest[i + 1 : i + 2] == c:
+                i += 1
+            else:
+                closed = True
+        escaped = c == "`" and not escaped
+        i += 1
+    return rest
 
 
 def _hosts_in(values) -> list[str]:
@@ -29,13 +74,16 @@ def _hosts_in(values) -> list[str]:
     for value in values:
         if not isinstance(value, str):
             continue
-        for match in _URL_RE.finditer(value):
-            try:
-                host = (urlparse(match.group(0)).hostname or "").lower()
-            except ValueError:
-                continue
-            if host and host not in hosts:
-                hosts.append(host)
+        for match in _SCHEME_RE.finditer(value):
+            rest = value[match.end() :]
+            found = [_host_of(_cut(rest))]
+            # A program given the address as one string reads on to the first
+            # "/", "?" or "#" and goes to what follows the last "@", whatever
+            # stands before it. Both readings must be allowed.
+            _, at, after = _as_one_string(value[: match.start()], rest).rpartition("@")
+            if at:
+                found.append(_host_of(_cut(after)))
+            hosts += [h for h in found if h and h not in hosts]
     return hosts
 
 
