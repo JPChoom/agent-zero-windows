@@ -33,6 +33,7 @@
 
 - Tasks created or updated from a messaging chat (or a parallel job of one) get `channel_origin` set to that channel, so they run under its permission cap; updates never clear it.
 
+- A list, find, show, update or wait answer that carries a task's `last_result` declares `untrusted_content.OUTSIDE_SOURCE` (`scheduler`, or `scheduler_external` when the task's chat had read outside content), so it is wrapped as data.
 - Tool modules must define `helpers.tool.Tool` subclasses and return `helpers.tool.Response` from `execute(...)`.
 - Update this file whenever tool arguments, output shape, `break_loop` behavior, intervention handling, prompt instructions, or side effects change.
 - `SchedulerTool` is a `Tool`.

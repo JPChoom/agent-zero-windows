@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- `_50_mark_untrusted_content.py` wraps external tool results in `<untrusted_content id="...">` blocks (random id per result) and taints the chat (`helpers/untrusted_content.py`); it runs before `_90_save_tool_call_file.py` so the saved copy carries the same marker.
+- `_50_mark_untrusted_content.py` wraps external tool results in `<untrusted_content id="...">` blocks (random id per result) and taints the chat (`helpers/untrusted_content.py`). It never skips text that already looks wrapped. A trusted tool whose answer holds outside text names its source in `Response.additional[untrusted_content.OUTSIDE_SOURCE]` (the scheduler for task results, `parallel` for what its jobs brought); the source `scheduler_external` lowers memory trust like a web page. It runs before `_90_save_tool_call_file.py` so the saved copy carries the same marker.
 - `_90_save_tool_call_file.py` owns tool-call file persistence.
 
 ## Local Contracts

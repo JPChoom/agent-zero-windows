@@ -224,6 +224,8 @@ class BaseTask(BaseModel):
     updated_at: datetime = Field(default_factory=_now)
     last_run: datetime | None = None
     last_result: str | None = None
+    # The chat that wrote last_result had read content from outside this PC.
+    result_external: bool = Field(default=False)
     # Messaging channel of the chat that created or last changed this task
     # (helpers/channels.py). The task's own chat runs under that channel's
     # permission cap, so a channel chat cannot schedule work that runs with
@@ -302,7 +304,7 @@ class BaseTask(BaseModel):
             updated_at=_now()
         )
 
-    async def on_error(self, error: str):
+    async def on_error(self, error: str, external: bool = False):
         # Update task state to ERROR and set last result
         scheduler = TaskScheduler.get()
         await scheduler.reload()  # Ensure we have the latest state
@@ -310,7 +312,8 @@ class BaseTask(BaseModel):
             self.uuid,
             state=TaskState.ERROR,
             last_run=_now(),
-            last_result=f"ERROR: {error}"
+            last_result=f"ERROR: {error}",
+            result_external=external,
         )
         if not updated_task:
             PrintStyle.error(
@@ -318,7 +321,7 @@ class BaseTask(BaseModel):
             )
         await scheduler.save()  # Force save after update
 
-    async def on_success(self, result: str):
+    async def on_success(self, result: str, external: bool = False):
         # Update task state to IDLE and set last result
         scheduler = TaskScheduler.get()
         await scheduler.reload()  # Ensure we have the latest state
@@ -326,7 +329,8 @@ class BaseTask(BaseModel):
             self.uuid,
             state=TaskState.IDLE,
             last_run=_now(),
-            last_result=result
+            last_result=result,
+            result_external=external,
         )
         if not updated_task:
             PrintStyle.error(
@@ -577,13 +581,22 @@ class PlannedTask(BaseTask):
         # Call the parent implementation for any additional cleanup
         await super().on_finish()
 
-    async def on_success(self, result: str):
+    async def on_success(self, result: str, external: bool = False):
         # Call parent implementation to update state, etc.
-        await super().on_success(result)
+        await super().on_success(result, external=external)
 
-    async def on_error(self, error: str):
+    async def on_error(self, error: str, external: bool = False):
         # Call parent implementation to update state, etc.
-        await super().on_error(error)
+        await super().on_error(error, external=external)
+
+
+def _read_outside(agent) -> bool:
+    """Whether the chat that ran a task had read content from outside this PC."""
+    if agent is None:
+        return False
+    from plugins._memory.helpers.provenance import read_external_content
+
+    return read_external_content(agent)
 
 
 class SchedulerTaskList(BaseModel):
@@ -1052,7 +1065,7 @@ class TaskScheduler:
                 # Success
                 PrintStyle.success(f"Scheduler Task '{current_task.name}' completed: {result}")
                 await self._persist_chat(current_task, context)
-                await current_task.on_success(result)
+                await current_task.on_success(result, external=_read_outside(agent))
 
                 # Explicitly verify task was updated in storage after success
                 await self._tasks.reload()
@@ -1071,7 +1084,7 @@ class TaskScheduler:
             except Exception as e:
                 # Error
                 PrintStyle.error(f"Scheduler Task '{current_task.name}' failed: {e}")
-                await current_task.on_error(str(e))
+                await current_task.on_error(str(e), external=_read_outside(agent))
 
                 # Explicitly verify task was updated in storage after error
                 await self._tasks.reload()

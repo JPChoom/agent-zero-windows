@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, TYPE_CHECKING
 
+from helpers import untrusted_content
 from helpers import extract_tools
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from helpers.extension import call_extensions_async
@@ -25,6 +26,8 @@ PARALLEL_WORKER_KIND_KEY = "_parallel_worker_kind"
 # The agent (A0, A1, ...) in the parent chat that started the job; apps the
 # worker launched are handed back to it when the job ends (helpers/workspace.py).
 PARALLEL_WORKER_PARENT_AGENT_KEY = "_parallel_parent_agent"
+# the worker's tool declared outside text (helpers/untrusted_content.OUTSIDE_SOURCE)
+PARALLEL_WORKER_OUTSIDE_KEY = "parallel_worker_outside_source"
 
 CHILD_PARENT_CONTEXT_ID_KEY = "parent_context_id"
 CHILD_PARENT_CONTEXT_KIND_KEY = "parent_context_kind"
@@ -66,6 +69,8 @@ class ParallelJob:
     completed_at: float | None = None
     result: str | None = None
     error: str | None = None
+    # set when the job's answer holds outside text (helpers/untrusted_content.py)
+    outside_source: str = ""
     worker_context_id: str | None = None
     log_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     log_item: "LogItem | None" = field(default=None, repr=False)
@@ -545,7 +550,9 @@ async def _run_direct_tool_job(parent_context_id: str, job: ParallelJob) -> str:
 
         worker_agent = worker_context.agent0
         worker_agent.loop_data = LoopData()
-        return await execute_tool_call(worker_agent, job.tool_name, job.tool_args)
+        result = await execute_tool_call(worker_agent, job.tool_name, job.tool_args)
+        job.outside_source = str(worker_context.get_data(PARALLEL_WORKER_OUTSIDE_KEY) or "")
+        return result
     finally:
         if worker_context:
             await _remove_context(worker_context.id)
@@ -595,6 +602,9 @@ async def execute_tool_call(agent: "Agent", tool_name: str, tool_args: dict[str,
             response=response,
             tool_name=tool_name,
         )
+        # noted before the worker's own history takes it out of the answer
+        if outside := (response.additional or {}).get(untrusted_content.OUTSIDE_SOURCE):
+            agent.context.set_data(PARALLEL_WORKER_OUTSIDE_KEY, str(outside))
         await tool.after_execution(response)
         await agent.handle_intervention()
         return response.message
@@ -696,6 +706,8 @@ def _job_snapshot(job: ParallelJob, *, include_result: bool) -> dict[str, Any]:
             data["result"] = job.result
         if job.error is not None:
             data["error"] = job.error
+        if job.outside_source:
+            data["outside_source"] = job.outside_source
     return data
 
 

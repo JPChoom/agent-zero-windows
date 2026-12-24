@@ -1,5 +1,6 @@
 from helpers.tool import Tool, Response
-from helpers import parallel_tools
+from helpers import parallel_tools, untrusted_content
+from plugins._memory.helpers.provenance import EXTERNAL_SOURCES
 from helpers.strings import sanitize_string
 
 
@@ -15,6 +16,24 @@ class ParallelTool(Tool):
             **(response.additional or {}),
         )
 
+    @staticmethod
+    def _results(results: list) -> Response:
+        """The jobs' answers come to this chat as they were given, so this answer
+        is outside text if any of them is: parallel itself is a trusted tool."""
+        sources = []
+        for result in results:
+            declared = str(result.pop("outside_source", "") or "")
+            name = str(result.get("tool_name") or "")
+            brought = result.get("result") or result.get("error")
+            if brought and (declared or not untrusted_content.is_trusted_tool(name)):
+                sources.append(declared or name)
+        response = Response(message=parallel_tools.format_parallel_results(results), break_loop=False)
+        if sources:
+            # one that counts against memory trust names the whole answer
+            external = next((s for s in sources if s in EXTERNAL_SOURCES or "." in s), "")
+            response.additional = {untrusted_content.OUTSIDE_SOURCE: external or "parallel"}
+        return response
+
     async def execute(self, **kwargs) -> Response:
         args = {**self.args, **kwargs}
         action = str(args.get("action") or "").strip().lower()
@@ -25,10 +44,7 @@ class ParallelTool(Tool):
 
             if action == "cancel":
                 results = await parallel_tools.cancel_parallel_jobs(self.agent, job_ids)
-                return Response(
-                    message=parallel_tools.format_parallel_results(results),
-                    break_loop=False,
-                )
+                return self._results(results)
 
             raw_calls = parallel_tools.extract_tool_calls(args)
             started_jobs = []
@@ -71,10 +87,7 @@ class ParallelTool(Tool):
                     collect=True,
                     wait=False,
                 )
-                return Response(
-                    message=parallel_tools.format_parallel_results(results),
-                    break_loop=False,
-                )
+                return self._results(results)
 
             results = await parallel_tools.await_parallel_jobs(
                 self.agent,
@@ -83,9 +96,6 @@ class ParallelTool(Tool):
                 collect=True,
                 wait=True,
             )
-            return Response(
-                message=parallel_tools.format_parallel_results(results),
-                break_loop=False,
-            )
+            return self._results(results)
         except ValueError as exc:
             return Response(message=f"Error: {exc}", break_loop=False)

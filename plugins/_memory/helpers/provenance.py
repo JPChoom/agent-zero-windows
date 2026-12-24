@@ -36,6 +36,8 @@ TRUST_ORDER = ("low", "medium", "high")
 EXTERNAL_SOURCES = frozenset({
     "browser", "search_engine", "webpage_content_tool", "document_query",
     "a2a_chat", "ytdlp", "computer_use",
+    # the result of a scheduled task whose own chat had read such content
+    "scheduler_external",
 })
 _SOURCE_RE = re.compile(r'<untrusted_content (?:id="[0-9a-f]+" )?source="([^"]+)"')
 

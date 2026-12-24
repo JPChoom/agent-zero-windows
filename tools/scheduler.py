@@ -6,6 +6,7 @@ import re
 from typing import Any
 import pytz
 from helpers.tool import Tool, Response
+from helpers import untrusted_content
 from helpers.task_scheduler import (
     TaskScheduler, ScheduledTask, AdHocTask, PlannedTask,
     serialize_task, TaskState, TaskSchedule, TaskPlan, parse_datetime,
@@ -116,6 +117,16 @@ def _task_plan_from_input(plan: Any) -> tuple[TaskPlan | None, str]:
     return TaskPlan.create(todo=todo, in_progress=None, done=[]), ""
 
 
+def _answer(tasks: list, message: str) -> Response:
+    """A task's result is what its agent wrote after reading whatever it read,
+    so an answer that carries one is outside text to the chat that asks."""
+    response = Response(message=message, break_loop=False)
+    if any(task.last_result for task in tasks):
+        external = any(task.result_external for task in tasks)
+        response.additional = {untrusted_content.OUTSIDE_SOURCE: "scheduler_external" if external else "scheduler"}
+    return response
+
+
 class SchedulerTool(Tool):
 
     async def execute(self, **kwargs):
@@ -173,6 +184,7 @@ class SchedulerTool(Tool):
 
         tasks: list[ScheduledTask | AdHocTask | PlannedTask] = TaskScheduler.get().get_tasks()
         filtered_tasks = []
+        shown = []
         for task in tasks:
             if state_filter and task.state not in state_filter:
                 continue
@@ -183,8 +195,9 @@ class SchedulerTool(Tool):
             if next_run_after_filter and task.get_next_run_minutes() is not None and task.get_next_run_minutes() < next_run_after_filter:  # type: ignore
                 continue
             filtered_tasks.append(serialize_task(task))
+            shown.append(task)
 
-        return Response(message=json.dumps(filtered_tasks, indent=4), break_loop=False)
+        return _answer(shown, json.dumps(filtered_tasks, indent=4))
 
     async def find_task_by_name(self, **kwargs) -> Response:
         name: str = kwargs.get("name", "")
@@ -193,7 +206,7 @@ class SchedulerTool(Tool):
         tasks: list[ScheduledTask | AdHocTask | PlannedTask] = TaskScheduler.get().find_task_by_name(name)
         if not tasks:
             return Response(message=f"Task not found: {name}", break_loop=False)
-        return Response(message=json.dumps([serialize_task(task) for task in tasks], indent=4), break_loop=False)
+        return _answer(tasks, json.dumps([serialize_task(task) for task in tasks], indent=4))
 
     async def show_task(self, **kwargs) -> Response:
         task_uuid: str = kwargs.get("uuid", "")
@@ -202,7 +215,7 @@ class SchedulerTool(Tool):
         task: ScheduledTask | AdHocTask | PlannedTask | None = TaskScheduler.get().get_task_by_uuid(task_uuid)
         if not task:
             return Response(message=f"Task not found: {task_uuid}", break_loop=False)
-        return Response(message=json.dumps(serialize_task(task), indent=4), break_loop=False)
+        return _answer([task], json.dumps(serialize_task(task), indent=4))
 
     async def run_task(self, **kwargs) -> Response:
         task_uuid: str = kwargs.get("uuid", "")
@@ -304,7 +317,7 @@ class SchedulerTool(Tool):
         if not updated_task:
             return Response(message=f"Task failed to update: {task_uuid}", break_loop=False)
 
-        return Response(message=json.dumps(serialize_task(updated_task), indent=4), break_loop=False)
+        return _answer([updated_task], json.dumps(serialize_task(updated_task), indent=4))
 
     def _channel_origin(self) -> str:
         """The messaging channel this chat (or the chat a parallel job runs for) belongs to."""
@@ -442,7 +455,7 @@ class SchedulerTool(Tool):
             else:
                 done = True
 
-        return Response(
-            message=f"*Task*: {task_uuid}\n*State*: {task.state}\n*Last run*: {serialize_datetime(task.last_run)}\n*Result*:\n{task.last_result}",
-            break_loop=False
+        return _answer(
+            [task],
+            f"*Task*: {task_uuid}\n*State*: {task.state}\n*Last run*: {serialize_datetime(task.last_run)}\n*Result*:\n{task.last_result}",
         )

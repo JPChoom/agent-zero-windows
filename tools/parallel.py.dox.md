@@ -36,6 +36,7 @@
 - Wrapped call items can use the same `tool_name`/`tool_args` shape as top-level agent replies; extra planning fields are ignored by normalization.
 - `job_ids` can be supplied as a string or list when awaiting, collecting, or canceling existing jobs.
 - The response is compact JSON intended for the model to read and continue with.
+- `parallel` is a trusted tool, so an answer with job results or errors from an untrusted tool (or one that declared outside text) declares `untrusted_content.OUTSIDE_SOURCE` and is wrapped whole; the source is an external tool's name when there is one, else `parallel`.
 - Visible child rows are emitted by `helpers/parallel_tools.py` before each background job starts.
 
 ## Work Guidance

@@ -28,6 +28,10 @@ import secrets
 TAG = "untrusted_content"
 DATA_KEY = "untrusted_content_seen"
 
+# A trusted tool whose answer holds outside text names its source under this key
+# of Response.additional (a scheduled task's result, what parallel jobs brought).
+OUTSIDE_SOURCE = "_outside_source"
+
 # Results written by Agent Zero itself (or a reply from its own subordinate,
 # whose own tool results were already wrapped in its history).
 TRUSTED_TOOLS = frozenset({

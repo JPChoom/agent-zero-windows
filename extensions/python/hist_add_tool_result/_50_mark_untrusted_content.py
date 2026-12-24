@@ -15,11 +15,12 @@ class MarkUntrustedContent(Extension):
         if not self.agent or not isinstance(data, dict):
             return
         tool_name = str(data.get("tool_name") or "")
-        if untrusted_content.is_trusted_tool(tool_name):
+        declared = str(data.pop(untrusted_content.OUTSIDE_SOURCE, "") or "")
+        if not declared and untrusted_content.is_trusted_tool(tool_name):
             return
         result = data.get("tool_result")
         if not isinstance(result, str) or not result.strip():
             return
-        if not untrusted_content.is_wrapped(result):
-            data["tool_result"] = untrusted_content.wrap_tool_result(tool_name, result)
+        # always: text that only looks wrapped is outside text like any other
+        data["tool_result"] = untrusted_content.wrap_tool_result(declared or tool_name, result)
         untrusted_content.mark_tainted(self.agent)

@@ -32,7 +32,7 @@
   - `get_next_run_minutes(self) -> int | None`
   - `async on_run(self)`
   - `async on_finish(self)`
-  - `async on_error(self, error: str)`
+  - `async on_error(self, error: str, external: bool=...)`
 - `AdHocTask` (`BaseTask`)
   - `create(cls, name: str, system_prompt: str, prompt: str, token: str, attachments: list[str] | None=..., context_id: str | None=..., project_name: str | None=..., project_color: str | None=...)`
   - `update(self, name: str | None=..., state: TaskState | None=..., system_prompt: str | None=..., prompt: str | None=..., attachments: list[str] | None=..., last_run: datetime | None=..., last_result: str | None=..., context_id: str | None=..., token: str | None=..., **kwargs)`
@@ -48,8 +48,8 @@
   - `get_next_run(self) -> datetime | None`
   - `async on_run(self)`
   - `async on_finish(self)`
-  - `async on_success(self, result: str)`
-  - `async on_error(self, error: str)`
+  - `async on_success(self, result: str, external: bool=...)`
+  - `async on_error(self, error: str, external: bool=...)`
 - `SchedulerTaskList` (`BaseModel`)
   - `get(cls) -> 'SchedulerTaskList'`
   - `async reload(self) -> 'SchedulerTaskList'`
@@ -87,6 +87,7 @@
 
 ## Runtime Contracts
 
+- `BaseTask.result_external` says whether the chat that wrote `last_result` had read content from outside this PC (`plugins/_memory/helpers/provenance.read_external_content`); `on_success` and `on_error` write both together.
 - `BaseTask.channel_origin` is the messaging channel of the chat that created or last changed the task (set by `tools/scheduler.py`); `_get_chat_context` writes it into the task chat as `helpers/channels.CHANNEL_ORIGIN_KEY`, so the task runs under that channel's permission cap. It only ever tightens.
 
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
